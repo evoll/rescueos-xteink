@@ -125,6 +125,8 @@ enum class State {
   EfuseInfo,
   PartitionInfo,
   BackupConfirm,
+  RestoreBrowse,
+  RestoreConfirm,
   Failed
 };
 State g_state = State::Menu;
@@ -132,7 +134,7 @@ State g_state = State::Menu;
 // Top-level menu entries (home screen).
 const char* kMenuItems[] = {"Flash Firmware", "Button Test",  "Boot Other Slot",  "SD Card Test",
                             "Screen Wipe",    "Battery Info", "Hardware Detect",  "EFuse / Security",
-                            "Flash Partitions", "Backup Full Flash"};
+                            "Flash Partitions", "Backup Full Flash", "Verify / Restore Backup"};
 constexpr int kMenuCount = sizeof(kMenuItems) / sizeof(kMenuItems[0]);
 int g_menuSel = 0;
 int g_menuTop = 0;
@@ -140,6 +142,9 @@ flash_backup::Inventory g_inventory;
 size_t g_partitionIndex = 0;
 bool g_backupFull = true;
 flash_backup::Entry g_backupEntry;
+std::vector<std::string> g_backupIds;
+size_t g_restoreIndex=0;
+flash_backup::RestorePlan g_restorePlan;
 
 #if HATCH_XTEINK_C3
 // Boot-time Xteink fingerprint results, captured before display bring-up so the
@@ -566,6 +571,27 @@ void scrBackupConfirm(AppScreen& screen,void*) {
   screen.target().text(screen.body(),body.c_str(),ts);
 }
 void renderBackupConfirm(){showScreen(scrBackupConfirm);}
+void scrRestoreBrowse(AppScreen& screen,void*) {
+  screen.header("Verify / Restore Backup");
+  iconFooter(screen,{btnhint::back(),ACT_BACK},{btnhint::confirm(),ACT_CONFIRM},{btnhint::up(),ACT_UP},{btnhint::down(),ACT_DOWN});
+  std::string body=g_backupIds.empty()?"No completed backups found":
+    "Backup "+g_backupIds[g_restoreIndex]+"\n"+std::to_string(g_restoreIndex+1)+" / "+
+    std::to_string(g_backupIds.size())+"\n\nConfirm to verify device,\nlayout and SHA-256.";
+  ui::TextStyle ts{};ts.align=ui::TextAlign::Center;ts.maxLines=8;
+  screen.target().text(screen.body(),body.c_str(),ts);
+}
+void renderRestoreBrowse(){showScreen(scrRestoreBrowse);}
+void scrRestoreConfirm(AppScreen& screen,void*) {
+  screen.header("Restore inactive app");
+  iconFooter(screen,{btnhint::back(),ACT_BACK},{btnhint::confirm(),ACT_CONFIRM},{btnhint::none()},{btnhint::none()});
+  char address[16];snprintf(address,sizeof(address),"0x%06lX",static_cast<unsigned long>(g_restorePlan.address));
+  const std::string body="Verified backup "+g_restorePlan.id+"\n"+g_restorePlan.label+" at "+address+
+    "\n"+std::to_string(g_restorePlan.size/1024)+" KiB\n\nOverwrite inactive slot?\nBoot selection unchanged.";
+  ui::TextStyle ts{};ts.align=ui::TextAlign::Center;ts.maxLines=10;
+  screen.target().text(screen.body(),body.c_str(),ts);
+}
+void renderRestoreConfirm(){showScreen(scrRestoreConfirm);}
+
 
 
 // Shows the boot-time hardware fingerprint: on the C3 builds the X3-vs-X4 I2C
@@ -939,6 +965,44 @@ void doPartitionInfo(int navDelta,bool confirm,bool back){
     renderBackupConfirm();
   }
 }
+void doRestoreBrowse(int navDelta,bool confirm,bool back){
+  if(back){g_state=State::Menu;renderMenu();return;}
+  if(g_backupIds.empty())return;
+  if(navDelta){
+    const int count=static_cast<int>(g_backupIds.size());
+    g_restoreIndex=(static_cast<int>(g_restoreIndex)+navDelta+count)%count;
+    renderRestoreBrowse();
+  }
+  if(confirm){
+    g_lastPct=-1;
+    renderProgress("Checking backup...",0);
+    g_restorePlan=flash_backup::inspect(g_backupIds[g_restoreIndex],[](size_t done,size_t total,bool){
+      const int pct=total?static_cast<int>(done*100/total):0;
+      if(pct>=g_lastPct+10||pct==100){g_lastPct=pct;renderProgress("Checking backup...",pct);}
+    });
+    if(g_restorePlan.ok&&g_restorePlan.eligible){
+      g_state=State::RestoreConfirm;renderRestoreConfirm();
+    }else{
+      g_state=State::Failed;
+      renderMessage(g_restorePlan.ok?"Backup verified":"Backup rejected",
+        g_restorePlan.ok?"Offline restore only; no flash writes.":g_restorePlan.error.c_str(),"Any key: back");
+    }
+  }
+}
+void doRestoreConfirm(bool confirm,bool back){
+  if(back){g_state=State::RestoreBrowse;renderRestoreBrowse();return;}
+  if(confirm){
+    g_lastPct=-1;renderProgress("Rechecking target...",0);
+    const auto result=flash_backup::restoreInactiveApp(g_restorePlan,[](size_t done,size_t total,bool verify){
+      const int pct=total?static_cast<int>(done*100/total):0;
+      const int combined=(verify?50:0)+pct/2;
+      if(combined>=g_lastPct+5||combined==50||combined==100){g_lastPct=combined;renderProgress(verify?"Verifying backup / flash...":"Restoring inactive app...",combined);}
+    });
+    g_state=State::Failed;
+    renderMessage(result.ok?"Restore verified":"Restore failed",
+      result.ok?"Inactive slot restored. Boot selection unchanged.":result.error.c_str(),"Any key: back");
+  }
+}
 void doMenu(int navDelta, bool confirm) {
   if (navDelta != 0) {
     int s = (g_menuSel + navDelta) % kMenuCount;
@@ -986,7 +1050,7 @@ void doMenu(int navDelta, bool confirm) {
       g_partitionIndex=0;
       g_state=State::PartitionInfo;
       renderPartitionInfo();
-    } else {
+    } else if (g_menuSel == 9) {
       g_inventory=flash_backup::inventory();
       if(!g_inventory.valid || g_inventory.encrypted || g_inventory.flashSize!=0x1000000){
         g_state=State::Failed;
@@ -996,6 +1060,11 @@ void doMenu(int navDelta, bool confirm) {
         g_state=State::BackupConfirm;
         renderBackupConfirm();
       }
+    } else {
+      g_backupIds=flash_backup::listBackups();
+      g_restoreIndex=0;
+      g_state=State::RestoreBrowse;
+      renderRestoreBrowse();
     }
     return;
   }
@@ -1061,6 +1130,12 @@ void dispatchAction(int navDelta, bool confirm, bool back) {
       break;
     case State::BackupConfirm:
       doBackupConfirm(confirm,back);
+      break;
+    case State::RestoreBrowse:
+      doRestoreBrowse(navDelta,confirm,back);
+      break;
+    case State::RestoreConfirm:
+      doRestoreConfirm(confirm,back);
       break;
     case State::ButtonTest:
       break;  // handled directly in loop()
