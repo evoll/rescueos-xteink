@@ -42,6 +42,7 @@
 #include "ButtonHintIcons.h"
 #include "FirmwareFlasher.h"
 #include "FlashBackup.h"
+#include "NvsInventory.h"
 #include "OtaBootSwitch.h"
 
 namespace ui = freeink::ui;
@@ -127,6 +128,7 @@ enum class State {
   BackupConfirm,
   RestoreBrowse,
   RestoreConfirm,
+  NvsInventory,
   Failed
 };
 State g_state = State::Menu;
@@ -134,7 +136,7 @@ State g_state = State::Menu;
 // Top-level menu entries (home screen).
 const char* kMenuItems[] = {"Flash Firmware", "Button Test",  "Boot Other Slot",  "SD Card Test",
                             "Screen Wipe",    "Battery Info", "Hardware Detect",  "EFuse / Security",
-                            "Flash Partitions", "Backup Full Flash", "Verify / Restore Backup"};
+                            "Flash Partitions", "Backup Full Flash", "Verify / Restore Backup", "NVS Key Inventory"};
 constexpr int kMenuCount = sizeof(kMenuItems) / sizeof(kMenuItems[0]);
 int g_menuSel = 0;
 int g_menuTop = 0;
@@ -145,6 +147,8 @@ flash_backup::Entry g_backupEntry;
 std::vector<std::string> g_backupIds;
 size_t g_restoreIndex=0;
 flash_backup::RestorePlan g_restorePlan;
+nvs_inventory::Report g_nvsInventory;
+size_t g_nvsIndex=0;
 
 #if HATCH_XTEINK_C3
 // Boot-time Xteink fingerprint results, captured before display bring-up so the
@@ -591,6 +595,25 @@ void scrRestoreConfirm(AppScreen& screen,void*) {
   screen.target().text(screen.body(),body.c_str(),ts);
 }
 void renderRestoreConfirm(){showScreen(scrRestoreConfirm);}
+void scrNvsInventory(AppScreen& screen,void*) {
+  screen.header("NVS Key Inventory");
+  iconFooter(screen,{btnhint::back(),ACT_BACK},{btnhint::none()},{btnhint::up(),ACT_UP},{btnhint::down(),ACT_DOWN});
+  std::string body;
+  if(g_nvsInventory.entries.empty()){
+    body=g_nvsInventory.error.empty()?"No NVS entries found":"NVS unavailable: "+g_nvsInventory.error;
+  }else{
+    const auto& entry=g_nvsInventory.entries[g_nvsIndex];
+    body=std::to_string(g_nvsIndex+1)+" / "+std::to_string(g_nvsInventory.entries.size())+
+      (g_nvsInventory.truncated?"+":"")+"\nNamespace: "+entry.space+"\nKey: "+entry.key+"\nType: "+entry.type+
+      "\n\nMetadata only. No values read.";
+    if(!g_nvsInventory.error.empty())body+="\nScan incomplete.";
+  }
+  ui::TextStyle ts{};ts.align=ui::TextAlign::Left;ts.maxLines=10;
+  screen.insetContent(ui::Insets{8,16,8,16});
+  screen.target().text(screen.body(),body.c_str(),ts);
+}
+void renderNvsInventory(){showScreen(scrNvsInventory);}
+
 
 
 
@@ -1060,11 +1083,16 @@ void doMenu(int navDelta, bool confirm) {
         g_state=State::BackupConfirm;
         renderBackupConfirm();
       }
-    } else {
+    } else if (g_menuSel == 10) {
       g_backupIds=flash_backup::listBackups();
       g_restoreIndex=0;
       g_state=State::RestoreBrowse;
       renderRestoreBrowse();
+    } else {
+      g_nvsInventory=nvs_inventory::scan();
+      g_nvsIndex=0;
+      g_state=State::NvsInventory;
+      renderNvsInventory();
     }
     return;
   }
@@ -1136,6 +1164,14 @@ void dispatchAction(int navDelta, bool confirm, bool back) {
       break;
     case State::RestoreConfirm:
       doRestoreConfirm(confirm,back);
+      break;
+    case State::NvsInventory:
+      if(back){g_state=State::Menu;renderMenu();}
+      else if(navDelta&&!g_nvsInventory.entries.empty()){
+        const int count=static_cast<int>(g_nvsInventory.entries.size());
+        g_nvsIndex=(static_cast<int>(g_nvsIndex)+navDelta+count)%count;
+        renderNvsInventory();
+      }
       break;
     case State::ButtonTest:
       break;  // handled directly in loop()
