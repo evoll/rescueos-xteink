@@ -231,3 +231,40 @@ Two limits worth knowing:
 - Truly unconditional GPIO recovery (independent of the running app) would need a
   custom second-stage bootloader — which Escape Hatch deliberately never
   reflashes, since a bad bootloader is the one thing it couldn't recover from.
+
+
+## Offline NVS recovery diagnostics
+
+The host tools do not change the reader or its flash. On a PC with Python 3:
+
+```sh
+python tools/verify_backup.py /path/to/0001
+python tools/inspect_nvs.py /path/to/0001
+python tools/inspect_nvs.py full-flash.bin
+python tools/inspect_nvs.py nvs.bin --compare other-nvs.bin
+```
+
+NVS inspection accepts the standard plaintext 20 KiB partition, a complete
+16 MiB image with a valid MD5-protected partition table, or a verified RescueOS
+backup directory. It checks page and record CRCs, item spans, namespaces and
+blob chunk structure. Unknown, ambiguous, transitional or corrupted structures
+are rejected rather than repaired. The default report lists only names, types
+and sizes; `--key namespace:key` explicitly reads a scalar or string and may
+disclose private settings. Blob contents are not displayed or compared.
+
+For a **read-only** check against the original physical reader, manually enter
+its ROM download mode and use:
+
+```sh
+python -m pip install esptool==4.8.1
+python tools/nvs_preflight.py /path/to/0001 --port COM5
+```
+
+Replace COM5 with the actual USB serial port. No stub upload, flash erase,
+write, or automatic reboot is performed. The tool rejects a different eFuse
+MAC/chip, secure boot, encrypted flash, restricted download mode, unsupported
+capacity, changed partition table or corrupt source backup. It compares current
+NVS and verified backup hashes. The board label is taken from the backup, not
+independently determined by the USB loader. The backup manifest is not a
+cryptographic signature. No restore command is implemented here; physical
+device testing and confirmation of factory-specific region keys remain pending.
