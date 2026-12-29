@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <esp_partition.h>
 
 // Flash a firmware image from an SD-card path into the next OTA app partition,
 // then switch otadata so the X3/X4 stock bootloader picks it up on next boot.
@@ -32,6 +33,7 @@ enum class Result {
   READ_FAIL,
   ERASE_FAIL,
   WRITE_FAIL,
+  VERIFY_FAIL,   // flash readback or final validation failed
   OTADATA_FAIL,
 };
 
@@ -43,9 +45,9 @@ using ProgressCb = void (*)(size_t written, size_t total, void* ctx);
 // success switches otadata via ota_boot::switchTo. Caller is responsible for
 // ESP.restart() afterwards.
 //
-// `alreadyValidated` lets callers that have just run `validateImageFile()`
-// themselves skip the redundant second pass. Defaults to false so callers
-// without prior validation keep the defense-in-depth check.
+// `alreadyValidated` is retained for source compatibility; validation is
+// always performed on the open file before erasing. Every written chunk is
+// read back, then the whole image is validated and compared before activation.
 Result flashFromSdPath(const char* sdPath, ProgressCb onProgress, void* ctx, bool alreadyValidated = false);
 
 // Full-image integrity check that mirrors the bootloader's verification:
@@ -60,6 +62,10 @@ Result flashFromSdPath(const char* sdPath, ProgressCb onProgress, void* ctx, boo
 // `partitionSize` is the size of the destination OTA partition; pass 0 to skip
 // the size-fits-partition check.
 Result validateImageFile(const char* sdPath, size_t partitionSize);
+
+// Validate the app prefix in an existing partition. With expectedSize == 0,
+// allow unused bytes after the image; otherwise require the exact image size.
+Result validatePartitionImage(const esp_partition_t* partition, size_t expectedSize = 0);
 
 const char* resultName(Result r);
 
