@@ -12,6 +12,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
 from inspect_nvs import parse_nvs, inspect
 from partition_layout import parse_table, nvs_partition
 from nvs_preflight import preflight, load_source
+from verify_backup import verify
 
 def checksum(data):
     return zlib.crc32(data,0xffffffff)&0xffffffff
@@ -153,6 +154,33 @@ class PreflightCheck(unittest.TestCase):
         rom.flash_md5sum=lambda *_:"0"*32
         with self.assertRaises(ValueError):
             preflight(rom,self.meta,self.raw)
+    def test_save_current_including_corrupt_nvs(self):
+        meta=dict(self.meta,format="rescueos-backup-v1",mode="full",
+                  flash_size=str(0x1000000),address="0",size=str(0x1000000),
+                  partition_type="0",partition_subtype="0",label="full",sha256="0"*64)
+        damaged=bytearray(self.raw)
+        damaged[4]^=1
+        with tempfile.TemporaryDirectory() as d:
+            output=Path(d)/"before-recovery"
+            rom=MockROM(self.table,bytes(damaged))
+            res=preflight(rom,meta,self.raw,output)
+            self.assertTrue(res["current_backup_saved"])
+            self.assertFalse(res["current_nvs_parseable"])
+            self.assertEqual((output/"data.bin").read_bytes(),bytes(damaged))
+            self.assertEqual(verify(output)["sha256"],hashlib.sha256(damaged).hexdigest())
+            self.assertEqual(verify(output)["mode"],"partition")
+            original=(output/"manifest.txt").read_bytes()
+            with self.assertRaises(FileExistsError):
+                preflight(rom,meta,self.raw,output)
+            self.assertEqual((output/"manifest.txt").read_bytes(),original)
+            self.assertEqual((output/"data.bin").read_bytes(),bytes(damaged))
+    def test_no_backup_on_failed_preflight(self):
+        with tempfile.TemporaryDirectory() as d:
+            output=Path(d)/"never-created"
+            with self.assertRaises(ValueError):
+                preflight(MockROM(self.table,self.raw),dict(self.meta,device_id="000000000001"),
+                          self.raw,output)
+            self.assertFalse(output.exists())
     def test_source(self):
         metadata=dict(self.meta,format="rescueos-backup-v1",mode="partition",
             flash_size=str(0x1000000),address=str(0x9000),size=str(0x5000),
