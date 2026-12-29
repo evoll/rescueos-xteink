@@ -6,9 +6,11 @@ import struct
 import sys
 import tempfile
 import unittest
+import zipfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
 from compare_bootloader import image_info, read_evidence, compare
+from audit_rescue_archive import scan_archive
 
 def boot(chip=9,body=b"\x01\x02\x03\x04",append=True):
     header=bytearray(24)
@@ -81,6 +83,34 @@ class AuditTests(unittest.TestCase):
                 compare(before,read_evidence(new))
             new.write_bytes(dump(raw,0x10))
             self.assertEqual(read_evidence(new)["partitions"][0]["unknown_flags"],0x10)
+
+class ArchiveTests(unittest.TestCase):
+    def test_inventory(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"reference.zip"
+            with zipfile.ZipFile(p,"w",compression=zipfile.ZIP_DEFLATED) as z:
+                z.writestr("src/main.c",'nvs_open("private-value", NVS_READWRITE, &h);\nnvs_commit(h);\n')
+                z.writestr("bootloader.bin",boot())
+                z.writestr("partitions.bin",table(2)[:0xc00])
+                z.writestr("firmware.bin",b"\x00"*0x10000)
+            before=p.read_bytes()
+            report=scan_archive(p)
+            items={item["name"]:item for item in report["evidence"]}
+            self.assertEqual(len(report["members"]),4)
+            self.assertEqual(items["src/main.c"]["hits"][0]["categories"],["nvs_open","readonly"])
+            self.assertEqual(items["src/main.c"]["hits"][1]["categories"],["nvs_write"])
+            self.assertNotIn("private-value",str(report))
+            self.assertEqual(items["bootloader.bin"]["bootloader"]["chip_id"],9)
+            self.assertTrue(items["partitions.bin"]["partitions"][0]["readonly_flag"])
+            self.assertEqual(p.read_bytes(),before)
+            self.assertEqual(sorted(x.name for x in Path(d).iterdir()),["reference.zip"])
+    def test_unsafe_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"reference.zip"
+            with zipfile.ZipFile(p,"w") as z:
+                z.writestr("../outside.c","nvs_commit(h);")
+            with self.assertRaises(ValueError):
+                scan_archive(p)
 
 if __name__=="__main__":
     unittest.main()
