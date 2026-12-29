@@ -39,7 +39,8 @@ inline bool parseManifest(const std::string& text,Manifest& out) {
     const size_t end=text.find('\n',start);
     const auto line=text.substr(start,end==std::string::npos?std::string::npos:end-start);
     const auto eq=line.find('=');
-    if(eq==std::string::npos||eq==0||!fields.emplace(line.substr(0,eq),line.substr(eq+1)).second)return false;
+    if(eq==std::string::npos||eq==0||eq>24||line.size()-eq-1>64||fields.size()>=13||
+       !fields.emplace(line.substr(0,eq),line.substr(eq+1)).second)return false;
     if(end==std::string::npos)break;
     start=end+1;
   }
