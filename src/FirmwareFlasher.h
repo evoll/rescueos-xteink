@@ -62,6 +62,8 @@ Result flashFromSdPath(const char* sdPath, ProgressCb onProgress, void* ctx, boo
 // `partitionSize` is the size of the destination OTA partition; pass 0 to skip
 // the size-fits-partition check.
 Result validateImageFile(const char* sdPath, size_t partitionSize);
+// Validate the app prefix of an exact-size raw OTA partition dump.
+Result validateImageFilePrefix(const char* sdPath, size_t partitionSize);
 
 // Validate the app prefix in an existing partition. With expectedSize == 0,
 // allow unused bytes after the image; otherwise require the exact image size.
