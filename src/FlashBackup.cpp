@@ -114,6 +114,15 @@ Report save(const Entry* selected,Progress progress) {
   const auto meta=report.directory+"/manifest.txt";
   auto buffer=std::unique_ptr<uint8_t[]>(new(std::nothrow) uint8_t[kChunk]);
   if(!buffer) return fail("Not enough memory");
+  // Bind the backup to the partition table and this physical device. These
+  // supported stock profiles store their table at 0x8000.
+  uint8_t layoutDigest[32],layoutAfter[32];
+  auto hashLayout=[&](uint8_t* out){
+    Sha hash;
+    return esp_flash_read(nullptr,buffer.get(),0x8000,kChunk)==ESP_OK &&
+           hash.update(buffer.get(),kChunk) && hash.finish(out);
+  };
+  if(!hashLayout(layoutDigest)) return fail("Partition table read failed");
   FsFile file=SdMan.open(partial.c_str(),O_WRONLY|O_CREAT|O_EXCL);
   if(!file) return fail("Cannot create backup");
   Sha sourceHash,sdHash;
@@ -132,14 +141,18 @@ Report save(const Entry* selected,Progress progress) {
     sourceHash,sdHash,digest,[&](size_t done,size_t total,bool verify){if(progress)progress(done,total,verify);delay(1);});
   file.close();
   if(result!=StreamResult::OK) return fail(streamError(result));
-  char fields[320];
-  snprintf(fields,sizeof(fields),
-    "format=rescueos-backup-v1\nmode=%s\nboard=%.*s\nchip_id=%04x\nflash_size=%lu\naddress=%lu\nsize=%lu\npartition_type=%u\npartition_subtype=%u\nlabel=%s\n",
+  if(!hashLayout(layoutAfter)||std::memcmp(layoutDigest,layoutAfter,32)!=0)
+    return fail("Partition table changed");
+  char fields[384];
+  const int fieldLength=snprintf(fields,sizeof(fields),
+    "format=rescueos-backup-v1\nmode=%s\nboard=%.*s\nchip_id=%04x\nflash_size=%lu\naddress=%lu\nsize=%lu\npartition_type=%u\npartition_subtype=%u\nlabel=%s\ndevice_id=%012llx\n",
     selected?"partition":"full",static_cast<int>(board_tag::boardNameLen()),board_tag::boardName(),
     static_cast<unsigned>(firmware_flash::runningPartitionChipId()),static_cast<unsigned long>(live.flashSize),
     static_cast<unsigned long>(range.address),static_cast<unsigned long>(range.size),
-    static_cast<unsigned>(range.type),static_cast<unsigned>(range.subtype),range.label.c_str());
-  const std::string metadata=std::string(fields)+"sha256="+hexDigest(digest)+"\n";
+    static_cast<unsigned>(range.type),static_cast<unsigned>(range.subtype),range.label.c_str(),
+    static_cast<unsigned long long>(ESP.getEfuseMac()));
+  if(fieldLength<0||static_cast<size_t>(fieldLength)>=sizeof(fields)) return fail("Manifest too long");
+  const std::string metadata=std::string(fields)+"layout_sha256="+hexDigest(layoutDigest)+"\nsha256="+hexDigest(digest)+"\n";
   FsFile manifest=SdMan.open(metaPartial.c_str(),O_WRONLY|O_CREAT|O_EXCL);
   if(!manifest) return fail("Cannot create manifest");
   const bool written=manifest.write(metadata.data(),metadata.size())==metadata.size()&&manifest.sync();
