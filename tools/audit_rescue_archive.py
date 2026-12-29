@@ -58,12 +58,15 @@ def scan_archive(path):
                     report["notes"].append({"name":name,"note":"Not UTF-8; source scan skipped"})
                     continue
                 hits=[]
+                total_hits=0
                 for no,line in enumerate(data.splitlines(),1):
                     matches=[k for k,pattern in COMPILED.items() if pattern.search(line)]
                     if matches:
-                        hits.append({"line":no,"categories":matches})
+                        total_hits+=1
+                        if len(hits)<100:
+                            hits.append({"line":no,"categories":matches})
                 if hits:
-                    report["evidence"].append({"name":name,"kind":"source_references","hits":hits})
+                    report["evidence"].append({"name":name,"kind":"source_references","hits":hits,"total_matching_lines":total_hits})
             elif suffix==".bin" and (24<=m.file_size<=TABLE_OFFSET or m.file_size==FLASH_SIZE):
                 data=archive.read(m)
                 checksum=hashlib.sha256(data).hexdigest()
