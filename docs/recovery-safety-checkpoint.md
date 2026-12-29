@@ -58,3 +58,17 @@ Base: `8812ee7050b390ffd11c05ff6b566abaf7f4b8a9`.
 Reproduce: `g++ -std=c++17 -Wall -Wextra -Werror -Wno-deprecated-declarations -I src tests/test_backup_stream.cpp -lcrypto -o /tmp/backup-stream && /tmp/backup-stream`; `python3 tests/test_verify_backup.py`; PlatformIO: `pio run -e default`, `pio run -e x4c`, `pio run -e x4pro`.
 
 Next: review final CI, fix defects, independently check provided archive/dump layouts, test backup on emulator or hardware, then implement strict same-device restore preflight and region/NVS schema investigation. Do not write live partition tables or bootloaders from the recovery app. Full raw restore requires external recovery path and explicit hardware validation.
+
+## Stage 4 — 2026-12-30
+
+Base: `03757812cbd0502b14aa8d804936873d232e381b`.
+[Stage 3 CI run 52633073353](https://github.com/evoll/rescueos-xteink/actions/runs/52633073353): host and all three firmware profiles succeeded.
+
+- Strict bounded firmware manifest parser, same physical device/board/chip/layout/range checks, exact payload size and SHA-256, full-dump table digest verification.
+- Backup browser (latest 64 completed directories). Explicitly confirmed restoration of the original inactive, non-boot-selected OTA app partition only; raw app prefix validated, source rehashed before erase, target layout and subtype rechecked, entire written raw partition re-read and verified. Boot selection is not modified. Full flash, running app, selected boot app, NVS, otadata and other data partitions are not writable through this restore feature.
+- Read-only NVS metadata inventory (namespace/key/type, bounded to 128 entries; no values, no initialization or writes). Factory region schema still unverified; no guessed region keys.
+- Host regression for manifest/target policy and raw OTA prefix passed at [run 52633926447](https://github.com/evoll/rescueos-xteink/actions/runs/52633926447).
+- Added actual FlashBackup.cpp host integration with mocked flash/SD, no real device access. Checks same-device/active/boot-selected/layout/digest/encryption rejection, NVS non-eligibility and readback corruption. Final integration and firmware CI still pending.
+- Local Windows process launch still fails HRESULT 0x80070005. No hardware testing, no device flash, main untouched.
+
+Next: validate final CI, then physical/emulator backup & restore; obtain and inspect the supplied archived region sources/dumps, identify exact NVS namespace/key/type/values per device; design offline same-device NVS restoration and safe region operations. No release until hardware validation. Existing stock layout source dumps remain not independently extracted.
