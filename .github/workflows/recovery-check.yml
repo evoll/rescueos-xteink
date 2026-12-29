@@ -47,6 +47,31 @@ jobs:
         run: python3 tests/test_restore_host.py
       - name: Check offline backup verifier
         run: python3 tests/test_verify_backup.py
+      - name: Check offline NVS diagnostics and ROM preflight
+        run: python3 tests/test_inspect_nvs.py
+      - name: Check against official Espressif NVS generator
+        run: |
+          python3 -m venv /tmp/nvs-generator
+          /tmp/nvs-generator/bin/python -m pip install 'git+https://github.com/espressif/esp-idf-nvs-partition-gen.git@0204a9812b6a05dd5c6c3693f74dc4ecf9f9e527'
+          cat > /tmp/nvs-fixture.csv <<'CSV'
+          key,type,encoding,value
+          settings,namespace,,
+          mode,data,u8,3
+          name,data,string,example
+          blob,data,hex2bin,0102030405060708090a
+          CSV
+          for version in 1 2; do
+            /tmp/nvs-generator/bin/python -m esp_idf_nvs_partition_gen generate /tmp/nvs-fixture.csv fixture-$version.bin 0x5000 --version $version --outdir /tmp
+          done
+          PYTHONPATH=tools python3 - <<'PY'
+          from inspect_nvs import parse_nvs
+          from pathlib import Path
+          for version in (1, 2):
+              values = parse_nvs(Path(f"/tmp/fixture-{version}.bin").read_bytes())
+              assert values[("settings","mode")] == ("u8",1,3)
+              assert values[("settings","name")] == ("string",8,b"example")
+              assert values[("settings","blob")] == ("blob",10,None)
+          PY
   firmware:
     runs-on: ubuntu-latest
     timeout-minutes: 30
