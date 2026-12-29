@@ -1,8 +1,8 @@
 # Escape Hatch
 
 The most minimal possible firmware for the Xteink **X3 / X4** (ESP32-C3) and **X4 Classic / X4 PRO** (ESP32-S3): a tiny
-SD-card **firmware flasher**, nothing else. It boots, lets you browse the SD card
-for a `.bin`, and reflashes the device with it.
+SD-card **firmware recovery and diagnostic utility**. It supports app flashing,
+live partition inspection and verified read-only backups.
 
 It exists as a recovery / escape hatch — if a main firmware build is broken,
 flash this once and you can always reflash from the SD card with three buttons.
@@ -30,6 +30,21 @@ flash this once and you can always reflash from the SD card with three buttons.
    gives a one-line verdict on whether a custom-bootloader recovery is possible
    and recoverable on this device. See
    [`docs/recovery-bootloader-feasibility.md`](docs/recovery-bootloader-feasibility.md).
+
+7. **Flash Partitions** displays the live partition address, size, type/subtype,
+   running and selected boot slots. Up/Down browses partitions; Confirm opens
+   a separate confirmation screen for a raw backup of the selected partition.
+8. **Backup Full Flash** creates a 16 MiB raw backup on SD after confirmation.
+   Each backup receives a fresh numbered directory under `/rescue-backups/`.
+   A completed backup contains `data.bin` and `manifest.txt` with SHA-256,
+   range, device identity and partition-table digest. Files are read back
+   before completion. Unfinished directories are not restorable backups;
+   their final manifest is absent. Encrypted flash is refused.
+   Backup contents may include credentials and device-specific data: keep
+   the SD card private. They are never uploaded automatically. A running
+   backup is not an atomic snapshot of concurrent flash writes.
+   Use `python3 tools/verify_backup.py /path/to/backup/0001` for offline
+   verification. Restore is deliberately not yet exposed.
 
 The button hints along the bottom of every screen are drawn as icons (the
 Lucide-derived set shared with the inkdeck firmware) rather than text labels.
