@@ -39,6 +39,10 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -Wno-deprecated-declarations -I src tests/test_backup_stream.cpp -lcrypto -o /tmp/backup-stream
           /tmp/backup-stream
+      - name: Check restore manifest and target policy
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -I src tests/test_backup_manifest.cpp -o /tmp/backup-manifest
+          /tmp/backup-manifest
       - name: Check offline backup verifier
         run: python3 tests/test_verify_backup.py
   firmware:
