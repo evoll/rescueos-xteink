@@ -41,3 +41,20 @@ Changes:
 Current-stage CI is pending; host harness and new firmware binaries are not yet confirmed. Local shell still fails 0x80070005. No hardware/device test or release.
 
 Next: wait for current CI, fix any failures, independently compare provided full dumps, implement read-only partition inventory and backup/restore, then NVS/region handling. Do not treat structural integrity as proof of authenticity or bootability; untagged images cannot be distinguished by board within an MCU family.
+
+## Stage 3 — 2026-12-30
+
+Base: `8812ee7050b390ffd11c05ff6b566abaf7f4b8a9`.
+[Stage 2 CI run 52630735558](https://github.com/evoll/rescueos-xteink/actions/runs/52630735558) completed successfully (host, default, x4c, x4pro).
+
+- Live partition inventory with physical flash capacity, type/subtype, address/size, encryption, running and boot-selected markers; range/overlap checks.
+- Scrollable top-level menu, partition-by-partition navigation, explicit backup confirmation, full or selected raw partition backup (including NVS).
+- Exclusively created backup folders, bounded streaming, SHA-256 of source and reopened SD file, manifest readback, data rename then manifest completion marker, no flash writes. Encrypted flash/partitions rejected, stock 16 MiB only. Backup folders hidden from firmware flashing browser.
+- Manifest records device ID and raw table SHA-256 before/after backup. Raw dumps may contain confidential data; no upload. No atomic snapshot guarantee.
+- Standalone read-only Python verifier checks manifest, exact size, SHA-256 and table digest for full backups; it does not prove authenticity or same-device restore eligibility.
+- Regression tests for stream errors and offline verifier. Stream host job passed at [run 52632836788](https://github.com/evoll/rescueos-xteink/actions/runs/52632836788); latest full CI/updated Python verifier still pending at checkpoint.
+- Local Windows process launch failed, then execution environment disconnected. No hardware testing, no device flash, no release.
+
+Reproduce: `g++ -std=c++17 -Wall -Wextra -Werror -Wno-deprecated-declarations -I src tests/test_backup_stream.cpp -lcrypto -o /tmp/backup-stream && /tmp/backup-stream`; `python3 tests/test_verify_backup.py`; PlatformIO: `pio run -e default`, `pio run -e x4c`, `pio run -e x4pro`.
+
+Next: review final CI, fix defects, independently check provided archive/dump layouts, test backup on emulator or hardware, then implement strict same-device restore preflight and region/NVS schema investigation. Do not write live partition tables or bootloaders from the recovery app. Full raw restore requires external recovery path and explicit hardware validation.
