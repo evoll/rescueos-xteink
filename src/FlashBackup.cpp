@@ -1,5 +1,6 @@
 #include "FlashBackup.h"
 #include "BackupStream.h"
+#include "BackupManifest.h"
 #include "FirmwareBoardTag.h"
 #include "FirmwareFlasher.h"
 #include <Arduino.h>
@@ -12,6 +13,7 @@
 #include <algorithm>
 #include <memory>
 #include <cstdio>
+#include <functional>
 
 namespace flash_backup {
 namespace {
@@ -173,4 +175,165 @@ Report save(const Entry* selected,Progress progress) {
   report.ok=true;
   return report;
 }
+namespace {
+std::string backupDirectory(const std::string& id){return std::string(kRoot)+"/"+id;}
+bool hashPayload(FsFile& file,uint32_t size,uint8_t* buffer,std::string& digest,Progress progress){
+  if(!file||file.fileSize()!=size||!file.seekSet(0))return false;
+  Sha hash;
+  for(size_t pos=0;pos<size;){
+    const size_t n=std::min<size_t>(kChunk,size-pos);
+    const int got=file.read(buffer,n);
+    if(got<0||static_cast<size_t>(got)!=n||!hash.update(buffer,n))return false;
+    pos+=n;
+    if(progress)progress(pos,size,true);
+    delay(1);
+  }
+  uint8_t bytes[32];
+  if(!hash.finish(bytes))return false;
+  digest=hexDigest(bytes);
+  return file.seekSet(0);
+}
+bool liveLayoutDigest(uint8_t* buffer,std::string& digest){
+  Sha hash;
+  uint8_t bytes[32];
+  if(esp_flash_read(nullptr,buffer,0x8000,kChunk)!=ESP_OK||!hash.update(buffer,kChunk)||!hash.finish(bytes))return false;
+  digest=hexDigest(bytes);
+  return true;
+}
+bool readManifest(const std::string& dir,Manifest& out,uint8_t* buffer){
+  FsFile file=SdMan.open((dir+"/manifest.txt").c_str(),O_RDONLY);
+  if(!file||file.fileSize()==0||file.fileSize()>kChunk){file.close();return false;}
+  const size_t n=file.fileSize();
+  const int got=file.read(buffer,n);
+  file.close();
+  return got>=0&&static_cast<size_t>(got)==n&&parseManifest(std::string(reinterpret_cast<char*>(buffer),n),out);
+}
+const esp_partition_t* eligibleTarget(const RestorePlan& plan){
+  const auto* running=esp_ota_get_running_partition();
+  const auto* boot=esp_ota_get_boot_partition();
+  if(!running||!boot||esp_flash_encryption_enabled())return nullptr;
+  for(auto it=esp_partition_find(ESP_PARTITION_TYPE_APP,ESP_PARTITION_SUBTYPE_ANY,nullptr);
+      it;it=esp_partition_next(it)){
+    const auto* p=esp_partition_get(it);
+    if(p&&p->address==plan.address&&p->size==plan.size&&safeLabel(p->label)==plan.label&&
+       static_cast<unsigned>(p->subtype)>=0x10&&static_cast<unsigned>(p->subtype)<=0x1f&&
+       !p->encrypted&&p->address!=running->address&&p->address!=boot->address){
+      esp_partition_iterator_release(it);return p;
+    }
+  }
+  return nullptr;
+}
+}
+std::vector<std::string> listBackups(){
+  std::vector<std::string> ids;
+  if(!SdMan.begin())return ids;
+  FsFile root=SdMan.open(kRoot);
+  if(!root||!root.isDirectory()){root.close();return ids;}
+  for(FsFile child=root.openNextFile();child;child=root.openNextFile()){
+    char name[16]={};
+    child.getName(name,sizeof(name));
+    const bool isDir=child.isDirectory();
+    child.close();
+    if(!isDir||!backupId(name))continue;
+    const auto dir=backupDirectory(name);
+    if(!SdMan.exists((dir+"/manifest.txt").c_str())||!SdMan.exists((dir+"/data.bin").c_str()))continue;
+    // Maintain a bounded list of latest 64 backups on constrained devices.
+    ids.insert(std::lower_bound(ids.begin(),ids.end(),std::string(name),std::greater<std::string>()),name);
+    if(ids.size()>64)ids.pop_back();
+  }
+  root.close();
+  return ids;
+}
+RestorePlan inspect(const std::string& id,Progress progress){
+  RestorePlan plan;
+  plan.id=id;
+  auto fail=[&](const char* error){plan.error=error;return plan;};
+  if(!backupId(id)||!SdMan.begin())return fail("Invalid backup or SD unavailable");
+  const auto dir=backupDirectory(id);
+  auto buffer=std::unique_ptr<uint8_t[]>(new(std::nothrow) uint8_t[kChunk]);
+  if(!buffer)return fail("Not enough memory");
+  Manifest m;
+  if(!readManifest(dir,m,buffer.get()))return fail("Invalid manifest");
+  const auto live=inventory();
+  if(!live.valid||live.encrypted)return fail("Invalid or encrypted flash");
+  char chip[5],device[17];
+  snprintf(chip,sizeof(chip),"%04x",static_cast<unsigned>(firmware_flash::runningPartitionChipId()));
+  snprintf(device,sizeof(device),"%012llx",static_cast<unsigned long long>(ESP.getEfuseMac()));
+  const std::string board(board_tag::boardName(),board_tag::boardNameLen());
+  std::string layout;
+  if(!liveLayoutDigest(buffer.get(),layout))return fail("Cannot read partition table");
+  if(!sameDevice(m,board,chip,device,layout,live.flashSize))return fail("Device or layout mismatch");
+  plan.label=m.label;plan.address=m.address;plan.size=m.size;plan.digest=m.dataDigest;
+  if(m.mode=="partition"){
+    const auto it=std::find_if(live.entries.begin(),live.entries.end(),[&](const Entry& e){
+      return e.address==m.address&&e.size==m.size&&e.type==m.type&&e.subtype==m.subtype&&e.label==m.label;
+    });
+    if(it==live.entries.end()||it->encrypted)return fail("Partition mismatch/encrypted");
+    plan.eligible=eligibleApp(m,it->running,it->boot,it->encrypted)&&eligibleTarget(plan)!=nullptr;
+  }
+  const auto payload=dir+"/data.bin";
+  FsFile file=SdMan.open(payload.c_str(),O_RDONLY);
+  std::string digest;
+  if(!hashPayload(file,m.size,buffer.get(),digest,progress)||digest!=m.dataDigest){
+    file.close();return fail("Backup payload SHA-256 failed");
+  }
+  if(m.mode=="full"){
+    Sha table;
+    uint8_t tableDigest[32];
+    if(!file.seekSet(0x8000)||file.read(buffer.get(),kChunk)!=static_cast<int>(kChunk)||
+       !table.update(buffer.get(),kChunk)||!table.finish(tableDigest)||hexDigest(tableDigest)!=m.layoutDigest){
+      file.close();return fail("Backup table digest mismatch");
+    }
+  }
+  file.close();
+  if(plan.eligible && firmware_flash::validateImageFilePrefix(payload.c_str(),m.size)!=firmware_flash::Result::OK){
+    plan.eligible=false;
+    plan.error="App prefix invalid; offline only";
+  }
+  plan.ok=true;
+  return plan;
+}
+Report restoreInactiveApp(const RestorePlan& confirmed,Progress progress){
+  Report report;
+  auto fail=[&](const char* error){report.error=error;return report;};
+  if(!confirmed.ok||!confirmed.eligible||!backupId(confirmed.id))return fail("Restore not confirmed");
+  const auto plan=inspect(confirmed.id,progress);
+  if(!plan.ok||!plan.eligible||plan.address!=confirmed.address||plan.size!=confirmed.size||
+     plan.digest!=confirmed.digest||plan.label!=confirmed.label)return fail("Backup or target changed");
+  report.directory=backupDirectory(plan.id);
+  auto buffer=std::unique_ptr<uint8_t[]>(new(std::nothrow) uint8_t[kChunk]);
+  if(!buffer)return fail("Not enough memory");
+  FsFile file=SdMan.open((report.directory+"/data.bin").c_str(),O_RDONLY);
+  std::string digest;
+  if(!hashPayload(file,plan.size,buffer.get(),digest,nullptr)||digest!=plan.digest){
+    file.close();return fail("Backup changed before restore");
+  }
+  // Resolve the target again immediately before erase; no boot selection writes.
+  const auto* dest=eligibleTarget(plan);
+  if(!dest){file.close();return fail("Target is no longer inactive");}
+  size_t writePos=0,readPos=0;
+  Sha sourceHash,flashHash;
+  uint8_t writtenDigest[32];
+  const auto result=copyVerified(plan.size,buffer.get(),kChunk,
+    [&](size_t,uint8_t* data,size_t n){const int got=file.read(data,n);return got>=0&&static_cast<size_t>(got)==n;},
+    [&](const uint8_t* data,size_t n){
+      if(n!=kChunk||writePos%kChunk||esp_partition_erase_range(dest,writePos,n)!=ESP_OK||
+         esp_partition_write(dest,writePos,data,n)!=ESP_OK)return false;
+      writePos+=n;return true;
+    },
+    [&](){file.close();return writePos==plan.size;},
+    [&](uint8_t* data,size_t n){
+      if(esp_partition_read(dest,readPos,data,n)!=ESP_OK)return false;
+      readPos+=n;return true;
+    },
+    sourceHash,flashHash,writtenDigest,[&](size_t done,size_t total,bool verify){if(progress)progress(done,total,verify);delay(1);});
+  file.close();
+  if(result!=StreamResult::OK||hexDigest(writtenDigest)!=plan.digest)return fail("Restore/readback failed; boot unchanged");
+  buffer.reset();
+  if(firmware_flash::validatePartitionImage(dest)!=firmware_flash::Result::OK)
+    return fail("Restored image invalid; boot unchanged");
+  report.ok=true;
+  return report;
+}
+
 }
