@@ -46,7 +46,7 @@ def verify(directory: Path):
     if ptype > 255 or subtype > 255:
         raise ValueError("Invalid partition type")
     if metadata["mode"] == "full":
-        if address or size != capacity or metadata["label"] != "full":
+        if address or size != capacity or metadata["label"] != "full" or ptype or subtype:
             raise ValueError("Invalid full-flash range")
     elif metadata["mode"] != "partition" or address < 0x9000 or address % 4096 or size % 4096:
         raise ValueError("Invalid partition range")
