@@ -47,7 +47,7 @@ namespace ui = freeink::ui;
 
 // The C3 X3/X4 dual binary picks its profile at runtime; single-profile builds
 // (X4 Pro) compile exactly one device in.
-#if defined(FREEINK_DEVICE_X3) || defined(FREEINK_DEVICE_X4)
+#if FREEINK_DEVICE_X3 || FREEINK_DEVICE_X4
 #define HATCH_XTEINK_C3 1
 #else
 #define HATCH_XTEINK_C3 0
