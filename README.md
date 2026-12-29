@@ -281,3 +281,34 @@ NVS and verified backup hashes. The board label is taken from the backup, not
 independently determined by the USB loader. The backup manifest is not a
 cryptographic signature. No restore command is implemented here; physical
 device testing and confirmation of factory-specific region keys remain pending.
+
+
+## Bootloader and reference archive audit (read-only)
+
+To inspect a reference ZIP without extracting or executing any of its content:
+
+```sh
+python tools/audit_rescue_archive.py rescue-os-x4pro-v1.1.zip
+```
+
+The report inventories members, checks small ESP images and partition tables,
+and lists source line numbers containing NVS/partition/flash/bootloader/region
+references. It does not expose source lines or NVS values. A source hit or a
+small ESP image is not proof of its role. Archives above configured limits,
+encrypted entries and non-UTF-8 sources may require manual inspection.
+
+To compare original and modified bootloaders or two full flash dumps:
+
+```sh
+python tools/compare_bootloader.py stock-bootloader.bin --compare modified-bootloader.bin
+python tools/compare_bootloader.py stock-full.bin --compare modified-full.bin
+```
+
+This checks ESP image framing, checksum, optional SHA-256, chip, segment hashes
+and (for two validated full images) partition metadata, including flag bit 0
+(encrypted) and bit 1 (readonly). The reader is never accessed. Structural
+checks do not validate secure boot signatures or identify the implementation
+of a write permission mechanism. Trailing bootloader bytes are reported as
+opaque evidence. The ESP-IDF read-only partition feature is documented
+[here](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/partition-tables.html#flags);
+its presence on a specific Xteink model must be verified from actual evidence.
