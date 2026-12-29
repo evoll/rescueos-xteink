@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "MiniLog.h"
+#include "OtaSequence.h"
 
 namespace ota_boot {
 
@@ -37,7 +38,7 @@ bool switchTo(const esp_partition_t* dest) {
   int activeIdx = -1;
   uint32_t activeSeq = 0;
   for (int i = 0; i < 2; ++i) {
-    if (slots[i].ota_seq == 0xFFFFFFFFu) continue;
+    if (slots[i].ota_seq == 0 || slots[i].ota_seq == 0xFFFFFFFFu) continue;
     if (slots[i].crc != computeSeqCrc(slots[i].ota_seq)) continue;
     if (slots[i].ota_state == kOtaImgInvalid || slots[i].ota_state == kOtaImgAborted) continue;
     if (activeIdx < 0 || slots[i].ota_seq > activeSeq) {
@@ -47,18 +48,41 @@ bool switchTo(const esp_partition_t* dest) {
   }
   LOG_INF("BOOT", "otadata: active slot=%d seq=%u", activeIdx, static_cast<unsigned>(activeSeq));
 
-  // ota_seq encoding: (seq - 1) % NUM_OTA_PARTITIONS picks the partition.
-  const uint32_t destOtaIdx =
-      static_cast<uint32_t>(dest->subtype) - static_cast<uint32_t>(ESP_PARTITION_SUBTYPE_APP_OTA_0);
-  if (destOtaIdx > 15) {
-    LOG_ERR("BOOT", "dest is not an OTA app partition (subtype=0x%02X)", dest->subtype);
+  // Derive the number of OTA app partitions from the live partition table.
+  // ESP-IDF maps (seq - 1) % otaCount to the contiguous OTA subtype index.
+  // Reject sparse tables rather than guessing how the bootloader will map them.
+  uint32_t otaCount = 0;
+  bool seenGap = false;
+  bool foundDest = false;
+  for (uint32_t i = 0; i < 16; ++i) {
+    const auto subtype = static_cast<esp_partition_subtype_t>(
+        static_cast<uint32_t>(ESP_PARTITION_SUBTYPE_APP_OTA_0) + i);
+    const auto* part = esp_partition_find_first(ESP_PARTITION_TYPE_APP, subtype, nullptr);
+    if (!part) {
+      seenGap = true;
+      continue;
+    }
+    if (seenGap) {
+      LOG_ERR("BOOT", "non-contiguous OTA layout");
+      return false;
+    }
+    ++otaCount;
+    if (dest->type == ESP_PARTITION_TYPE_APP && dest->subtype == subtype &&
+        dest->address == part->address && dest->size == part->size) {
+      foundDest = true;
+    }
+  }
+  if (!foundDest || otaCount < 2) {
+    LOG_ERR("BOOT", "destination not in supported OTA layout");
     return false;
   }
-
-  // Find smallest seq > activeSeq such that (seq-1) % 2 == destOtaIdx,
-  // assuming 2 OTA partitions (matches our partitions.csv with ota_0 + ota_1).
-  uint32_t newSeq = activeSeq + 1;
-  while (((newSeq - 1u) % 2u) != (destOtaIdx % 2u)) ++newSeq;
+  const uint32_t destOtaIdx = static_cast<uint32_t>(dest->subtype) -
+                              static_cast<uint32_t>(ESP_PARTITION_SUBTYPE_APP_OTA_0);
+  const uint32_t newSeq = nextSequence(activeSeq, otaCount, destOtaIdx);
+  if (newSeq == 0) {
+    LOG_ERR("BOOT", "OTA sequence exhausted");
+    return false;
+  }
 
   SelectEntry next = {};
   next.ota_seq = newSeq;
