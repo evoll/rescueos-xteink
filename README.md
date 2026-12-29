@@ -16,14 +16,15 @@ flash this once and you can always reflash from the SD card with three buttons.
 3. **Flash Firmware** mounts the SD card and shows a **file browser** of folders
    and `.bin` files (built from FreeInkUI's `list`), then **flashes** the selected
    image straight into the inactive OTA partition with interleaved erase/write,
-   switches `otadata`, and reboots into it.
+   checks the written bytes and complete image against the validated source, then
+   switches `otadata` and reboots into it.
 4. **Button Test** is a hardware diagnostic: press any button to see its name and
    the live ADC value of the resistor-ladder GPIO it drives. Double-tap **Back**
    to return to the menu.
 5. **Boot Other Slot** points the bootloader at the *other* OTA app partition and
    reboots into it (e.g. back into your main firmware) — without reflashing. It
-   first checks that slot actually starts with a valid app image (`0xE9` magic)
-   and refuses if it's empty, so it can't strand you on a blank partition.
+   validates the stored image, including segment bounds, checksum, optional SHA-256,
+   chip ID and any embedded board tag, and refuses a slot that fails validation.
 6. **EFuse / Security** reads (never burns) the chip's security efuses — Secure
    Boot, flash encryption, serial-download / JTAG disables, chip revision — and
    gives a one-line verdict on whether a custom-bootloader recovery is possible
@@ -77,7 +78,6 @@ Then:
 
 ```sh
 pio run                 # build (env: default, X3+X4 dual binary)
-pio run -t upload       # flash over USB
 pio run -e x4pro        # ESP32-S3 X4 Pro (touch)
 pio run -e x4c          # ESP32-S3 X4 Classic (buttons only)
 pio device monitor      # 115200 baud logs
@@ -107,11 +107,30 @@ the SDK previously left to each consumer. Any dual X3/X4 app can reuse it.
 
 ## Layout
 
-`partitions.csv` matches the device's stock 16 MB dual-OTA layout (`otadata` +
-`ota_0` + `ota_1`) so the factory bootloader and `otadata` pick up whatever this
-tool writes, and so Escape Hatch can live in one OTA slot while it flashes a full
-firmware into the other. Escape Hatch is uploaded to **`ota_0`** (`offset_address
-= 0x10000`); a flashed firmware lands in **`ota_1`**.
+The three build profiles have separate OTA size limits and partition references:
+
+| Profile | CSV | OTA 0 | OTA 1 | Each OTA slot |
+| --- | --- | --- | --- | --- |
+| X3 / X4 (C3) | partitions.csv | 0x10000 | 0x650000 | 0x640000 |
+| X4 Classic (S3) | partitions-x4c.csv | 0x10000 | 0x7F0000 | 0x7E0000 |
+| X4 Pro (S3) | partitions-x4pro.csv | 0x10000 | 0x7F0000 | 0x7E0000 |
+
+S3 variants may use filesystem subtype 0x82 (SPIFFS) or 0x83 (LittleFS).
+The Classic reference uses LittleFS, the Pro reference SPIFFS; neither
+should be written over a device's existing partition table merely because
+the model name matches. The firmware uses the live OTA partition metadata
+rather than the build CSV for SD flashing. The S3 address/size mapping is
+cross-checked against the [XteinkFlasherAndroid validator](https://github.com/evoll/XteinkFlasherAndroid/blob/feature/esp32-s3/tools/xteink_probe.py);
+the source dumps still require independent inspection here.
+
+**Build only by default.** Standard PlatformIO USB upload may replace
+bootloader and partition metadata. For an existing reader, first verify its
+live table and back up the device; use the appropriate app-only recovery
+procedure rather than a blanket upload. Do not overwrite bootloader,
+partition table, NVS, or filesystem during a routine app update.
+The recovery firmware validates SD input, verifies Flash readback, and
+validates the inactive slot before changing OTA selection. Structural
+integrity validation is not a guarantee of bootability or authenticity.
 
 ## Patching an image's version fields
 
