@@ -1,6 +1,6 @@
 # Escape Hatch
 
-The most minimal possible firmware for the Xteink **X3 / X4** (ESP32-C3): a tiny
+The most minimal possible firmware for the Xteink **X3 / X4** (ESP32-C3) and **X4 Classic / X4 PRO** (ESP32-S3): a tiny
 SD-card **firmware flasher**, nothing else. It boots, lets you browse the SD card
 for a `.bin`, and reflashes the device with it.
 
