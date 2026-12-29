@@ -72,3 +72,37 @@ Base: `03757812cbd0502b14aa8d804936873d232e381b`.
 - Local Windows process launch still fails HRESULT 0x80070005. No hardware testing, no device flash, main untouched.
 
 Next: validate final CI, then physical/emulator backup & restore; obtain and inspect the supplied archived region sources/dumps, identify exact NVS namespace/key/type/values per device; design offline same-device NVS restoration and safe region operations. No release until hardware validation. Existing stock layout source dumps remain not independently extracted.
+
+
+## Stage 5 — 2026-12-30
+
+Base: `a90112e2d49f45f9b27070b82af4c228bc224720`.
+[Stage 4 CI run 52634391690](https://github.com/evoll/rescueos-xteink/actions/runs/52634391690): host and all three firmware profiles succeeded.
+
+- Added strict offline 16 MiB ESP partition table decoder, sector alignment,
+  bounds, overlap, labels, required MD5 and exact unflagged stock NVS range.
+- Added read-only NVS v1/v2 inventory for raw NVS, raw full dump or verified
+  backup directories; validates header, entry and variable data CRCs,
+  bitmap/spans, namespaces and blob chunks. Ambiguous or transitional states
+  fail closed. Values hidden by default; exact scalar/string key opt-in.
+  Comparison does not compare blob contents.
+- ESP ROM-only preflight for an original device: verified source, eFuse MAC
+  using Arduino's little-endian numeric representation, ROM chip ID, protection
+  flags, 16 MiB JEDEC capacity, live table SHA-256, readback MD5, NVS range,
+  current/source hashes. No flash write, stub upload or automatic reboot.
+  Uses the esptool 4.8.1 API; not tested on physical hardware.
+- Mock ROM and malformed-fixture regression tests in CI, plus independent
+  NVS v1/v2 fixtures from the official Espressif generator pinned at
+  `0204a9812b6a05dd5c6c3693f74dc4ec9f9e527`. Final CI pending.
+- Primary references: [ESP-IDF NVS internals](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/storage/nvs_flash.html),
+  [official generator](https://github.com/espressif/esp-idf-nvs-partition-gen/tree/0204a9812b6a05dd5c6c3693f74dc4ec9f9e527),
+  [esptool v4.8.1](https://github.com/espressif/esptool/tree/v4.8.1).
+- No real board/emulator tested and no actual region key confirmed. Archive
+  contents remain unavailable in the failed local Windows workspace.
+  No live flash write, main merge, tag or release.
+
+Next: validate current CI and official generator compatibility, recover
+the supplied stock dump/region archive access, independently inspect their
+partition layouts and exact keys. Then test ROM preflight on an actual reader,
+including USB serial stability and current NVS backup before any guarded
+restore. Do not guess region settings or write full raw images.
