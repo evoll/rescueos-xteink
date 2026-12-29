@@ -190,18 +190,6 @@ std::string g_msgTitle, g_msgBody, g_msgHint;
 // The OTA app slot that ISN'T the one we're running from — the "other" firmware.
 const esp_partition_t* inactiveAppPartition() { return esp_ota_get_next_update_partition(nullptr); }
 
-// True if `p` begins with a plausible ESP32 app image. We only check the image
-// magic (0xE9) — deliberately NOT esp_image_verify(), which on these devices
-// rejects the patched X4 image with bogus efuse errors (the very reason the
-// flasher bypasses it). 0xE9 also excludes an erased (0xFF) or empty slot, which
-// is all we need to avoid pointing the bootloader at a partition with no app.
-bool partitionHasApp(const esp_partition_t* p) {
-  if (!p) return false;
-  uint8_t magic = 0;
-  if (esp_partition_read(p, 0, &magic, sizeof(magic)) != ESP_OK) return false;
-  return magic == 0xE9;  // ESP_IMAGE_HEADER_MAGIC
-}
-
 // ---------------------------------------------------------------------------
 // SD enumeration
 // ---------------------------------------------------------------------------
@@ -742,7 +730,7 @@ void onFlashProgress(size_t written, size_t total, void*) {
   const int pct = total ? static_cast<int>((written * 100) / total) : 0;
   if (pct >= g_lastPct + 10 || pct >= 100) {
     g_lastPct = pct;
-    renderProgress("Flashing...", pct);
+    renderProgress(pct == 100 ? "Verifying flash..." : "Flashing...", pct);
   }
 }
 
@@ -877,11 +865,12 @@ void doMenu(int navDelta, bool confirm) {
       renderButtonTest(nullptr, -1);
     } else if (g_menuSel == 2) {  // Boot Other Slot
       g_bootDest = inactiveAppPartition();
-      if (!partitionHasApp(g_bootDest)) {
+      renderProgress("Validating slot...", 0);
+      const auto slotResult = firmware_flash::validatePartitionImage(g_bootDest);
+      if (slotResult != firmware_flash::Result::OK) {
         g_bootDest = nullptr;
         g_state = State::Failed;
-        renderMessage("No firmware there", "The other partition has no bootable app to switch to.",
-                      "Any key: back");
+        renderMessage("Invalid firmware", firmware_flash::resultName(slotResult), "Any key: back");
       } else {
         g_state = State::BootConfirm;
         renderBootConfirm();
@@ -917,6 +906,13 @@ void doConfirmScreen(bool confirm, bool back) {
 
 void doBootConfirm(bool confirm, bool back) {
   if (confirm && g_bootDest) {
+    renderProgress("Validating slot...", 0);
+    const auto slotResult = firmware_flash::validatePartitionImage(g_bootDest);
+    if (slotResult != firmware_flash::Result::OK) {
+      g_state = State::Failed;
+      renderMessage("Invalid firmware", firmware_flash::resultName(slotResult), "Any key: back");
+      return;
+    }
     renderMessage("Switching...", "Rebooting into the other partition.", nullptr);
     if (ota_boot::switchTo(g_bootDest)) {
       delay(800);
