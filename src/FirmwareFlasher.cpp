@@ -152,6 +152,10 @@ Result validateImageFile(const char* sdPath, size_t partitionSize) {
   }
 
   const uint8_t segCount = header[1];
+  if (segCount == 0 || segCount > 16 || header[23] > 1) {
+    file.close();
+    return Result::BAD_SEGMENTS;
+  }
   const bool hashAppended = header[23] != 0;
 
   auto buf = std::unique_ptr<uint8_t[]>(new (std::nothrow) uint8_t[CHUNK]);
@@ -191,7 +195,7 @@ Result validateImageFile(const char* sdPath, size_t partitionSize) {
 
     uint32_t dataLen;
     std::memcpy(&dataLen, segHdr + 4, sizeof(dataLen));
-    if (pos + dataLen > fileSize) {
+    if (dataLen > fileSize - pos) {
       LOG_ERR("FLASH", "validate: seg %u data overruns EOF (%u + %u > %u)", i, static_cast<unsigned>(pos),
               static_cast<unsigned>(dataLen), static_cast<unsigned>(fileSize));
       mbedtls_sha256_free(&shaCtx);
@@ -296,6 +300,10 @@ Result flashFromSdPath(const char* sdPath, ProgressCb onProgress, void* ctx, boo
   }
 
   const size_t firmwareSize = file.fileSize();
+  if (firmwareSize < MIN_FIRMWARE_SIZE || firmwareSize > dest->size) {
+    file.close();
+    return firmwareSize < MIN_FIRMWARE_SIZE ? Result::TOO_SMALL : Result::TOO_LARGE;
+  }
   LOG_INF("FLASH", "src=%s size=%u dest=%s @0x%x partsize=%u", sdPath, static_cast<unsigned>(firmwareSize), dest->label,
           static_cast<unsigned>(dest->address), static_cast<unsigned>(dest->size));
 
