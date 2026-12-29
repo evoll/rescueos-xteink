@@ -106,3 +106,14 @@ the supplied stock dump/region archive access, independently inspect their
 partition layouts and exact keys. Then test ROM preflight on an actual reader,
 including USB serial stability and current NVS backup before any guarded
 restore. Do not guess region settings or write full raw images.
+
+
+## Stage 6 — 2026-12-30
+
+Base: `083bd40454a9395e030c1260d1ab24f634b094dd`.
+[Stage 5 CI run 52636572299](https://github.com/evoll/rescueos-xteink/actions/runs/52636572299): all four jobs succeeded, including the official NVS generator fixtures.
+
+- User identified `rescue-os-x4pro-v1.1.zip` as a reference containing NVS write functionality and a modified X4 Pro bootloader. The file is confirmed in the project's Library (343218 bytes); contents have not been opened. Do not infer the modified bootloader's implementation from its name.
+- Local workspace diagnosis: PowerShell process launch fails with HRESULT 0x80070005 even without login profile and in C:\Temp. C:\workspace returns invalid directory (Win32 267). Node managed execution reports "Managed execution requires a usable CODEX_CLI_PATH". Runtime dependency discovery resolves installed bundle paths, but does not establish that the executables can run. Requested user restart/repair without deleting the project.
+- ROM preflight gained optional `--save-current` to capture a verified, same-device NVS backup on the host before future restoration, even if current NVS contents cannot be parsed. Exclusive destination, host readback, manifest last; still no flash writes or automatic reset. Mock tests exercise damaged current NVS, existing destination protection and identity mismatch.
+- Next: verify current CI; obtain actual archive bytes (or separately provided extracted source and bootloader); analyze NVS write calls, partition flags, stock vs modified bootloader and exact region schema. Implement a guarded feature only after the actual mechanism is supported by evidence. Do not flash a replacement bootloader or write region/NVS until hardware or emulator validation.
