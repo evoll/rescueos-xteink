@@ -117,3 +117,15 @@ Base: `083bd40454a9395e030c1260d1ab24f634b094dd`.
 - Local workspace diagnosis: PowerShell process launch fails with HRESULT 0x80070005 even without login profile and in C:\Temp. C:\workspace returns invalid directory (Win32 267). Node managed execution reports "Managed execution requires a usable CODEX_CLI_PATH". Runtime dependency discovery resolves installed bundle paths, but does not establish that the executables can run. Requested user restart/repair without deleting the project.
 - ROM preflight gained optional `--save-current` to capture a verified, same-device NVS backup on the host before future restoration, even if current NVS contents cannot be parsed. Exclusive destination, host readback, manifest last; still no flash writes or automatic reset. Mock tests exercise damaged current NVS, existing destination protection and identity mismatch.
 - Next: verify current CI; obtain actual archive bytes (or separately provided extracted source and bootloader); analyze NVS write calls, partition flags, stock vs modified bootloader and exact region schema. Implement a guarded feature only after the actual mechanism is supported by evidence. Do not flash a replacement bootloader or write region/NVS until hardware or emulator validation.
+
+
+## Stage 7 — 2026-12-30
+
+Base: `7a71a6cf8013809b3fd867d9f748a1f0f42b66a9`.
+[Stage 6 CI run 52637466979](https://github.com/evoll/rescueos-xteink/actions/runs/52637466979): host and all three firmware profiles succeeded.
+
+- Added structural bootloader comparator for C3/S3 standalone images or stock 16 MiB dumps; checks XOR and optional SHA-256, records segment and header hashes, opaque trailing bytes, exact table changes and encrypted/readonly/unknown flags. No signature authentication and no code-semantic conclusions from binary differences.
+- Confirmed ESP-IDF v6.0.1 definitions in [esp_flash_partitions.h](https://github.com/espressif/esp-idf/blob/v6.0.1/components/bootloader_support/include/esp_flash_partitions.h): bit 0 encrypted, bit 1 readonly. [ESP-IDF documentation](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/partition-tables.html#flags) describes NVS write failures on readonly partitions. This is a hypothesis to investigate for the user-supplied reference, not an Xteink-specific finding.
+- ZIP inspector inventories members, scans relevant source line locations without exposing contents or extracting files, identifies ESP-style small binaries and partition-table flags. Bounds entry count, total size, and text hit output. Added regression tests and CI audit of the actual PlatformIO-built bootloaders.
+- Local PowerShell and computer-use kernel both still fail 0x80070005; archive contents remain unread. No modification of bootloader, NVS, region or live device. No release/main merge. Stage 7 CI pending.
+- Next: use the audit tool on `rescue-os-x4pro-v1.1.zip` once local execution is restored (or inspect extracted source files provided separately). Compare actual stock/modified images and identify exact NVS mechanism before implementing a write feature.
