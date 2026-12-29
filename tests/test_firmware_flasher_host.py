@@ -192,6 +192,12 @@ int main() {
     putImage(); assert(slot()==Result::WRONG_BOARD);
     reset(); sd.pop_back(); assert(validate()==Result::BAD_SIZE); assert(write()==Result::BAD_SIZE && !erases && !switched);
     reset(); sd.push_back(0); assert(validate()==Result::BAD_SIZE);
+    reset(); sd.resize(target.size,0xff);
+    assert(validate()==Result::BAD_SIZE);
+    assert(firmware_flash::validateImageFilePrefix("test",target.size)==Result::OK);
+    assert(firmware_flash::validateImageFilePrefix("test",target.size-1)==Result::BAD_SIZE);
+    sd[100]^=1;
+    assert(firmware_flash::validateImageFilePrefix("test",target.size)==Result::BAD_CHECKSUM);
     reset(); sd=image(false); assert(validate()==Result::OK && write()==Result::OK && switched);
     reset(); assert(write()==Result::OK && switched && slot()==Result::OK);
     reset(); corruptWrite=true; assert(write()==Result::VERIFY_FAIL && !switched && erases);
