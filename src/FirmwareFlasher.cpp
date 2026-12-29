@@ -298,6 +298,18 @@ Result validateImageFile(const char* sdPath, size_t partitionSize) {
   return result;
 }
 
+Result validateImageFilePrefix(const char* sdPath,size_t partitionSize) {
+  FsFile file;
+  if (!SdMan.openFileForRead("FLASH",sdPath,file)||!file) return Result::OPEN_FAIL;
+  if (!partitionSize||file.fileSize()!=partitionSize) {
+    file.close();return Result::BAD_SIZE;
+  }
+  SdReader reader{file};
+  const auto result=validateReader(reader,partitionSize,false);
+  file.close();
+  return result;
+}
+
 Result validatePartitionImage(const esp_partition_t* partition, size_t expectedSize) {
   if (!partition || partition->type != ESP_PARTITION_TYPE_APP) return Result::NO_PARTITION;
   if (expectedSize > partition->size) return Result::TOO_LARGE;
