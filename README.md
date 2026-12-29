@@ -44,7 +44,18 @@ flash this once and you can always reflash from the SD card with three buttons.
    the SD card private. They are never uploaded automatically. A running
    backup is not an atomic snapshot of concurrent flash writes.
    Use `python3 tools/verify_backup.py /path/to/backup/0001` for offline
-   verification. Restore is deliberately not yet exposed.
+   verification.
+9. **Verify / Restore Backup** scans the latest 64 completed backup folders,
+   validates the manifest, exact payload length and SHA-256, device ID and live
+   partition-table digest. An intact, same-device raw OTA app backup can be
+   restored only into its original inactive, non-boot-selected slot after
+   explicit confirmation. Restoration does not activate the slot; it verifies
+   written bytes and the app image before reporting success. Always keep an
+   external recovery path. Full flash, NVS, otadata, running and boot-selected
+   partitions are offline-only; no restore writes to them are provided here.
+10. **NVS Key Inventory** lists existing namespaces, keys and value types,
+    without reading values, opening for write, initializing or erasing NVS.
+    Region mutation is deferred until the actual factory schema is verified.
 
 The button hints along the bottom of every screen are drawn as icons (the
 Lucide-derived set shared with the inkdeck firmware) rather than text labels.
