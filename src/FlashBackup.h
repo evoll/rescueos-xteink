@@ -25,4 +25,14 @@ using Progress = void (*)(size_t done, size_t total, bool verifying);
 // Read only. The optional partition identifies a live partition by address,
 // size, type and subtype; nullptr requests the whole chip.
 Report save(const Entry* partition, Progress progress);
+struct RestorePlan {
+  bool ok=false, eligible=false;
+  std::string id, label, error, digest;
+  uint32_t address=0,size=0;
+};
+std::vector<std::string> listBackups();
+// Verify manifest, payload, device identity and live table without writing flash.
+RestorePlan inspect(const std::string& id,Progress progress);
+// Restore only a verified inactive OTA app; never change boot metadata.
+Report restoreInactiveApp(const RestorePlan& confirmed,Progress progress);
 }
