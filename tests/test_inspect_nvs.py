@@ -11,6 +11,7 @@ import zlib
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
 from inspect_nvs import parse_nvs, inspect
 from partition_layout import parse_table, nvs_partition
+from nvs_preflight import preflight, load_source
 
 def checksum(data):
     return zlib.crc32(data,0xffffffff)&0xffffffff
@@ -99,6 +100,71 @@ class Check(unittest.TestCase):
             full[0x9000:0xe000]=self.raw
             p.write_bytes(full)
             self.assertEqual(inspect(p,"settings:mode")["selected"]["value"],3)
+
+class MockROM:
+    IS_STUB=False
+    secure_download_mode=False
+    IMAGE_CHIP_ID=5
+    def __init__(self,table,raw):
+        self.table=table
+        self.raw=raw
+        self.operations=[]
+        self.security={"chip_id":5,"flags":0,"flash_crypt_cnt":0}
+    def get_security_info(self):
+        return self.security
+    def read_mac(self):
+        return (1,2,3,4,5,6)
+    def flash_spi_attach(self,arg):
+        self.operations.append(("attach",arg))
+    def flash_id(self):
+        return 0x1840ef
+    def flash_set_parameters(self,size):
+        self.operations.append(("parameters",size))
+    def read_flash(self,address,size):
+        self.operations.append(("read",address,size))
+        return self.table if address==0x8000 else self.raw
+    def flash_md5sum(self,address,size):
+        return hashlib.md5(self.table if address==0x8000 else self.raw).hexdigest()
+
+class PreflightCheck(unittest.TestCase):
+    def setUp(self):
+        self.table=partition_table()
+        self.raw=nvs(page([entry(0,1,"settings",b"\x01"),entry(1,1,"mode",b"\x03")]))
+        self.meta={"chip_id":"0005","device_id":"060504030201","board":"x4",
+                   "layout_sha256":hashlib.sha256(self.table).hexdigest()}
+    def test_device_preflight(self):
+        rom=MockROM(self.table,self.raw)
+        result=preflight(rom,self.meta,self.raw)
+        self.assertTrue(result["identical"])
+        self.assertTrue(result["current_nvs_parseable"])
+        self.assertEqual(rom.operations,[("attach",0),("parameters",0x1000000),
+                                         ("read",0x8000,4096),("read",0x9000,0x5000)])
+    def test_rejections(self):
+        for changes in ({"chip_id":"0009"},{"device_id":"000000000001"},{"layout_sha256":"0"*64}):
+            with self.assertRaises(ValueError):
+                preflight(MockROM(self.table,self.raw),dict(self.meta,**changes),self.raw)
+        for flag,crypt in ((1,0),(4,0),(0,1)):
+            rom=MockROM(self.table,self.raw)
+            rom.security.update(flags=flag,flash_crypt_cnt=crypt)
+            with self.assertRaises(ValueError):
+                preflight(rom,self.meta,self.raw)
+            self.assertEqual(rom.operations,[])
+        rom=MockROM(self.table,self.raw)
+        rom.flash_md5sum=lambda *_:"0"*32
+        with self.assertRaises(ValueError):
+            preflight(rom,self.meta,self.raw)
+    def test_source(self):
+        metadata=dict(self.meta,format="rescueos-backup-v1",mode="partition",
+            flash_size=str(0x1000000),address=str(0x9000),size=str(0x5000),
+            partition_type="1",partition_subtype="2",label="nvs",sha256=hashlib.sha256(self.raw).hexdigest())
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)
+            (p/"data.bin").write_bytes(self.raw)
+            (p/"manifest.txt").write_text("".join(f"{k}={v}\n" for k,v in metadata.items()),encoding="ascii")
+            self.assertEqual(load_source(p),(metadata,self.raw))
+            (p/"data.bin").write_bytes(b"\xff"*len(self.raw))
+            with self.assertRaises(ValueError):
+                load_source(p)
 
 if __name__=="__main__":
     unittest.main()
