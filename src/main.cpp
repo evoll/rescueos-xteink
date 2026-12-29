@@ -227,6 +227,7 @@ void loadEntries() {
       f.getName(name, sizeof(name));
       f.close();
       if (name[0] == '.') continue;  // hidden / system
+      if (isdir && g_path == "/" && strcasecmp(name,"rescue-backups")==0) continue;  // never select backup dumps for flashing
       if (isdir) {
         entries.push_back({std::string(name) + "/", true});
       } else if (hasBinExtension(name)) {
