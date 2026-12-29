@@ -45,7 +45,7 @@ class BackupTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"bounds"): module.verify(self.directory)
     def test_full(self):
         self.data=bytes(0x1000000)
-        self.meta.update(mode="full",address="0",size=str(len(self.data)),label="full",
+        self.meta.update(mode="full",address="0",size=str(len(self.data)),label="full",partition_type="0",partition_subtype="0",
             sha256=hashlib.sha256(self.data).hexdigest(),
             layout_sha256=hashlib.sha256(self.data[0x8000:0x9000]).hexdigest())
         self.write()
