@@ -35,6 +35,10 @@ jobs:
           /tmp/ota-sequence
       - name: Check firmware image validation and readback
         run: python3 tests/test_firmware_flasher_host.py
+      - name: Check backup stream and error paths
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -Wno-deprecated-declarations -I src tests/test_backup_stream.cpp -lcrypto -o /tmp/backup-stream
+          /tmp/backup-stream
   firmware:
     runs-on: ubuntu-latest
     timeout-minutes: 30
