@@ -43,6 +43,8 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -I src tests/test_backup_manifest.cpp -o /tmp/backup-manifest
           /tmp/backup-manifest
+      - name: Exercise guarded restore with mocked SD and Flash
+        run: python3 tests/test_restore_host.py
       - name: Check offline backup verifier
         run: python3 tests/test_verify_backup.py
   firmware:
