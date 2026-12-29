@@ -41,6 +41,7 @@
 
 #include "ButtonHintIcons.h"
 #include "FirmwareFlasher.h"
+#include "FlashBackup.h"
 #include "OtaBootSwitch.h"
 
 namespace ui = freeink::ui;
@@ -122,15 +123,23 @@ enum class State {
   BatteryInfo,
   HwDetect,
   EfuseInfo,
+  PartitionInfo,
+  BackupConfirm,
   Failed
 };
 State g_state = State::Menu;
 
 // Top-level menu entries (home screen).
 const char* kMenuItems[] = {"Flash Firmware", "Button Test",  "Boot Other Slot",  "SD Card Test",
-                            "Screen Wipe",    "Battery Info", "Hardware Detect",  "EFuse / Security"};
+                            "Screen Wipe",    "Battery Info", "Hardware Detect",  "EFuse / Security",
+                            "Flash Partitions", "Backup Full Flash"};
 constexpr int kMenuCount = sizeof(kMenuItems) / sizeof(kMenuItems[0]);
 int g_menuSel = 0;
+int g_menuTop = 0;
+flash_backup::Inventory g_inventory;
+size_t g_partitionIndex = 0;
+bool g_backupFull = true;
+flash_backup::Entry g_backupEntry;
 
 #if HATCH_XTEINK_C3
 // Boot-time Xteink fingerprint results, captured before display bring-up so the
@@ -351,7 +360,9 @@ void scrMenu(AppScreen& screen, void*) {
   props.items = items;
   props.count = static_cast<uint16_t>(kMenuCount);
   props.selectedIndex = g_menuSel;
-  props.topIndex = 0;
+  if (g_menuSel < g_menuTop) g_menuTop = g_menuSel;
+  if (g_menuSel >= g_menuTop + g_visible) g_menuTop = g_menuSel - g_visible + 1;
+  props.topIndex = g_menuTop;
   props.rowHeight = kRowHeight;
   props.selectionMarker = ui::SelectionMarker::Triangle;
   props.action = ACT_MENU_ROW;  // rows are tappable; value = menu index
@@ -512,6 +523,49 @@ void scrEfuseInfo(AppScreen& screen, void*) {
   screen.target().text(screen.body(), body.c_str(), ts);
 }
 void renderEfuseInfo() { showScreen(scrEfuseInfo); }
+
+void scrPartitionInfo(AppScreen& screen, void*) {
+  screen.header("Flash Partitions");
+  iconFooter(screen,{btnhint::back(),ACT_BACK},{btnhint::confirm(),ACT_CONFIRM},
+             {btnhint::up(),ACT_UP},{btnhint::down(),ACT_DOWN});
+  std::string body;
+  char line[160];
+  if (!g_inventory.valid || g_inventory.entries.empty()) {
+    body="Cannot read a valid partition table.";
+  } else {
+    const auto& p=g_inventory.entries[g_partitionIndex];
+    snprintf(line,sizeof(line),"%u / %u: %s\nFlash: %lu MiB\nOffset: 0x%06lX\nSize: 0x%06lX (%lu KiB)\nType / subtype: %02X / %02X\n",
+      static_cast<unsigned>(g_partitionIndex+1),static_cast<unsigned>(g_inventory.entries.size()),p.label.c_str(),
+      static_cast<unsigned long>(g_inventory.flashSize/1048576),static_cast<unsigned long>(p.address),
+      static_cast<unsigned long>(p.size),static_cast<unsigned long>(p.size/1024),
+      static_cast<unsigned>(p.type),static_cast<unsigned>(p.subtype));
+    body=line;
+    if(p.running)body+="Running app\n";
+    if(p.boot)body+="Boot-selected app\n";
+    body+=(g_inventory.encrypted||p.encrypted)?"Encrypted: backup blocked":"Confirm: back up this partition";
+  }
+  screen.insetContent(ui::Insets{8,16,8,16});
+  ui::TextStyle ts{};
+  ts.align=ui::TextAlign::Left;
+  ts.maxLines=12;
+  screen.target().text(screen.body(),body.c_str(),ts);
+}
+void renderPartitionInfo(){showScreen(scrPartitionInfo);}
+
+void scrBackupConfirm(AppScreen& screen,void*) {
+  screen.header("Confirm backup");
+  iconFooter(screen,{btnhint::back(),ACT_BACK},{btnhint::confirm(),ACT_CONFIRM},
+             {btnhint::none()},{btnhint::none()});
+  std::string body=g_backupFull?"Save full raw flash to SD?\n16 MiB":"Save raw partition to SD?\n"+g_backupEntry.label+" ("+
+      std::to_string(g_backupEntry.size/1024)+" KiB)";
+  body+="\n\nMay contain private settings.\nKeep SD secure.\nNo flash writes.";
+  ui::TextStyle ts{};
+  ts.align=ui::TextAlign::Center;
+  ts.maxLines=10;
+  screen.target().text(screen.body(),body.c_str(),ts);
+}
+void renderBackupConfirm(){showScreen(scrBackupConfirm);}
+
 
 // Shows the boot-time hardware fingerprint: on the C3 builds the X3-vs-X4 I2C
 // verdict with its per-pass chip-hit scores, plus (everywhere) the
@@ -847,6 +901,43 @@ void doBrowse(int navDelta, bool confirm, bool back) {
   if (navDelta != 0) renderList();
 }
 
+void onBackupProgress(size_t done,size_t total,bool verifying) {
+  const int pct=total?static_cast<int>(done*100/total):0;
+  const int combined=(verifying?50:0)+pct/2;
+  if(combined>=g_lastPct+5 || combined==50 || combined==100){
+    g_lastPct=combined;
+    renderProgress(verifying?"Verifying backup...":"Saving backup...",combined);
+  }
+}
+void doBackupConfirm(bool confirm,bool back){
+  if(back){
+    g_state=g_backupFull?State::Menu:State::PartitionInfo;
+    if(g_backupFull)renderMenu();else renderPartitionInfo();
+  } else if(confirm){
+    g_lastPct=-1;
+    renderProgress("Preparing backup...",0);
+    const auto result=flash_backup::save(g_backupFull?nullptr:&g_backupEntry,onBackupProgress);
+    g_state=State::Failed;
+    const std::string body=(result.ok?"SHA-256 verified":result.error)+(result.directory.empty()?"":"\n"+result.directory);
+    renderMessage(result.ok?"Backup saved":"Backup failed",body.c_str(),"Any key: back");
+  }
+}
+void doPartitionInfo(int navDelta,bool confirm,bool back){
+  if(back){g_state=State::Menu;renderMenu();return;}
+  if(!g_inventory.valid || g_inventory.entries.empty())return;
+  if(navDelta){
+    const int count=static_cast<int>(g_inventory.entries.size());
+    g_partitionIndex=(static_cast<int>(g_partitionIndex)+navDelta+count)%count;
+    renderPartitionInfo();
+  }
+  if(confirm){
+    g_backupEntry=g_inventory.entries[g_partitionIndex];
+    if(g_inventory.encrypted||g_backupEntry.encrypted)return;
+    g_backupFull=false;
+    g_state=State::BackupConfirm;
+    renderBackupConfirm();
+  }
+}
 void doMenu(int navDelta, bool confirm) {
   if (navDelta != 0) {
     int s = (g_menuSel + navDelta) % kMenuCount;
@@ -886,9 +977,24 @@ void doMenu(int navDelta, bool confirm) {
     } else if (g_menuSel == 6) {  // Hardware Detect
       g_state = State::HwDetect;
       renderHwDetect();
-    } else {  // EFuse / Security
+    } else if (g_menuSel == 7) {
       g_state = State::EfuseInfo;
       renderEfuseInfo();
+    } else if (g_menuSel == 8) {
+      g_inventory=flash_backup::inventory();
+      g_partitionIndex=0;
+      g_state=State::PartitionInfo;
+      renderPartitionInfo();
+    } else {
+      g_inventory=flash_backup::inventory();
+      if(!g_inventory.valid || g_inventory.encrypted || g_inventory.flashSize!=0x1000000){
+        g_state=State::Failed;
+        renderMessage("Backup unavailable","Invalid or encrypted flash layout.","Any key: back");
+      } else {
+        g_backupFull=true;
+        g_state=State::BackupConfirm;
+        renderBackupConfirm();
+      }
     }
     return;
   }
@@ -948,6 +1054,12 @@ void dispatchAction(int navDelta, bool confirm, bool back) {
       break;
     case State::BootConfirm:
       doBootConfirm(confirm, back);
+      break;
+    case State::PartitionInfo:
+      doPartitionInfo(navDelta,confirm,back);
+      break;
+    case State::BackupConfirm:
+      doBackupConfirm(confirm,back);
       break;
     case State::ButtonTest:
       break;  // handled directly in loop()
