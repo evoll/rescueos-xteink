@@ -260,7 +260,20 @@ python -m pip install esptool==4.8.1
 python tools/nvs_preflight.py /path/to/0001 --port COM5
 ```
 
-Replace COM5 with the actual USB serial port. No stub upload, flash erase,
+Replace COM5 with the actual USB serial port. To additionally preserve the
+current NVS bytes on your PC, even if they fail NVS parsing, use a new directory:
+
+```sh
+python tools/nvs_preflight.py /path/to/0001 --port COM5 --save-current /path/to/new-backup
+python tools/verify_backup.py /path/to/new-backup
+```
+
+The destination must not exist; its parent must exist. The saved bytes and
+manifest are independently read back, with the manifest published last. Keep
+this directory private: NVS may contain credentials, identifiers and other
+settings, and Windows permissions depend on the parent directory ACL.
+Interrupted extraction can leave an incomplete directory; never use one as a
+completed backup. No stub upload, flash erase,
 write, or automatic reboot is performed. The tool rejects a different eFuse
 MAC/chip, secure boot, encrypted flash, restricted download mode, unsupported
 capacity, changed partition table or corrupt source backup. It compares current
