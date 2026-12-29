@@ -30,6 +30,8 @@ jobs:
           CPP
           g++ -std=c++17 -Wall -Wextra -Werror -I src /tmp/ota-sequence.cpp -o /tmp/ota-sequence
           /tmp/ota-sequence
+      - name: Check firmware image validation and readback
+        run: python3 tests/test_firmware_flasher_host.py
   firmware:
     runs-on: ubuntu-latest
     timeout-minutes: 30
