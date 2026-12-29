@@ -103,6 +103,13 @@ bool switchTo(const esp_partition_t* dest) {
     return false;
   }
 
+  SelectEntry readBack = {};
+  if (esp_partition_read(otadata, targetOff, &readBack, sizeof(readBack)) != ESP_OK ||
+      memcmp(&next, &readBack, sizeof(next)) != 0) {
+    LOG_ERR("BOOT", "otadata readback failed (slot=%d)", targetSlot);
+    return false;
+  }
+
   LOG_INF("BOOT", "otadata: wrote slot=%d seq=%u crc=0x%08x -> %s", targetSlot, static_cast<unsigned>(newSeq),
           static_cast<unsigned>(next.crc), dest->label);
   return true;
