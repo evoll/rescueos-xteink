@@ -27,8 +27,8 @@ using Progress = void (*)(size_t done, size_t total, bool verifying);
 Report save(const Entry* partition, Progress progress);
 struct RestorePlan {
   bool ok=false, eligible=false;
-  std::string id, label, error, digest;
-  uint32_t address=0,size=0;
+  std::string id, label, error, digest, layout;
+  uint32_t address=0,size=0,subtype=0;
 };
 std::vector<std::string> listBackups();
 // Verify manifest, payload, device identity and live table without writing flash.
