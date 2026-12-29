@@ -216,7 +216,7 @@ const esp_partition_t* eligibleTarget(const RestorePlan& plan){
       it;it=esp_partition_next(it)){
     const auto* p=esp_partition_get(it);
     if(p&&p->address==plan.address&&p->size==plan.size&&safeLabel(p->label)==plan.label&&
-       static_cast<unsigned>(p->subtype)>=0x10&&static_cast<unsigned>(p->subtype)<=0x1f&&
+       static_cast<unsigned>(p->subtype)==plan.subtype&&plan.subtype>=0x10&&plan.subtype<=0x1f&&
        !p->encrypted&&p->address!=running->address&&p->address!=boot->address){
       esp_partition_iterator_release(it);return p;
     }
@@ -264,6 +264,7 @@ RestorePlan inspect(const std::string& id,Progress progress){
   if(!liveLayoutDigest(buffer.get(),layout))return fail("Cannot read partition table");
   if(!sameDevice(m,board,chip,device,layout,live.flashSize))return fail("Device or layout mismatch");
   plan.label=m.label;plan.address=m.address;plan.size=m.size;plan.digest=m.dataDigest;
+  plan.layout=m.layoutDigest;plan.subtype=m.subtype;
   if(m.mode=="partition"){
     const auto it=std::find_if(live.entries.begin(),live.entries.end(),[&](const Entry& e){
       return e.address==m.address&&e.size==m.size&&e.type==m.type&&e.subtype==m.subtype&&e.label==m.label;
@@ -297,9 +298,9 @@ Report restoreInactiveApp(const RestorePlan& confirmed,Progress progress){
   Report report;
   auto fail=[&](const char* error){report.error=error;return report;};
   if(!confirmed.ok||!confirmed.eligible||!backupId(confirmed.id))return fail("Restore not confirmed");
-  const auto plan=inspect(confirmed.id,progress);
+  const auto plan=inspect(confirmed.id,nullptr);
   if(!plan.ok||!plan.eligible||plan.address!=confirmed.address||plan.size!=confirmed.size||
-     plan.digest!=confirmed.digest||plan.label!=confirmed.label)return fail("Backup or target changed");
+     plan.digest!=confirmed.digest||plan.label!=confirmed.label||plan.layout!=confirmed.layout||plan.subtype!=confirmed.subtype)return fail("Backup or target changed");
   report.directory=backupDirectory(plan.id);
   auto buffer=std::unique_ptr<uint8_t[]>(new(std::nothrow) uint8_t[kChunk]);
   if(!buffer)return fail("Not enough memory");
@@ -309,6 +310,8 @@ Report restoreInactiveApp(const RestorePlan& confirmed,Progress progress){
     file.close();return fail("Backup changed before restore");
   }
   // Resolve the target again immediately before erase; no boot selection writes.
+  std::string layout;
+  if(!liveLayoutDigest(buffer.get(),layout)||layout!=plan.layout){file.close();return fail("Partition table changed before restore");}
   const auto* dest=eligibleTarget(plan);
   if(!dest){file.close();return fail("Target is no longer inactive");}
   size_t writePos=0,readPos=0;
