@@ -52,12 +52,12 @@ def parse_table(data, require_md5=True):
         raise ValueError("Duplicate partition labels")
     return parts
 
-def nvs_partition(parts):
+def nvs_partition(parts, allow_readonly=False):
     matches = [p for p in parts if p.type==1 and p.subtype==2 and p.label=="nvs"]
     if len(matches)!=1:
         raise ValueError("Unique standard NVS partition not found")
     p=matches[0]
-    if p.flags:
+    if p.flags and not (allow_readonly and p.flags==2):
         raise ValueError("Flagged NVS partition unsupported")
     if (p.offset,p.size)!=(0x9000,0x5000):
         raise ValueError("Unknown NVS range")
