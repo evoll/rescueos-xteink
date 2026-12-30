@@ -17,7 +17,9 @@ class Partition:
     label: str
     flags: int
 
-def parse_table(data, require_md5=True):
+def parse_table(data, require_md5=True, flash_size=FLASH_SIZE):
+    if flash_size not in (0x400000,0x800000,FLASH_SIZE):
+        raise ValueError("Unsupported diagnostic flash capacity")
     if len(data) != TABLE_SIZE:
         raise ValueError("Expected one 4096-byte partition table sector")
     parts = []
@@ -38,7 +40,7 @@ def parse_table(data, require_md5=True):
             terminated = md5_ok = True
             break
         magic, kind, subtype, offset, size, raw_label, flags = struct.unpack("<HBBII16sI", row)
-        if magic != 0x50AA or offset < 0x9000 or not size or offset%4096 or size%4096 or offset+size>FLASH_SIZE:
+        if magic != 0x50AA or offset < 0x9000 or not size or offset%4096 or size%4096 or offset+size>flash_size:
             raise ValueError("Invalid partition record")
         label = raw_label.split(b"\0",1)[0].decode("ascii")
         if not label or any(not (c.isalnum() or c in "_-") for c in label):
