@@ -19,13 +19,14 @@ inline void delay(unsigned) {}
 #pragma once
 #include <cstdint>
 #include <cstddef>
-constexpr int ESP_OK=0,ESP_PARTITION_TYPE_APP=0,ESP_PARTITION_TYPE_ANY=255,ESP_PARTITION_SUBTYPE_ANY=255;
-struct esp_partition_t { int type,subtype; uint32_t address,size; const char* label; bool encrypted; };
+constexpr int ESP_OK=0,ESP_PARTITION_TYPE_APP=0,ESP_PARTITION_TYPE_DATA=1,ESP_PARTITION_SUBTYPE_DATA_NVS=2,ESP_PARTITION_TYPE_ANY=255,ESP_PARTITION_SUBTYPE_ANY=255;
+struct esp_partition_t { int type,subtype; uint32_t address,size; const char* label; bool encrypted; bool readonly=false; };
 struct Iterator { size_t index; int type; };
 using esp_partition_iterator_t=Iterator*;
 esp_partition_iterator_t esp_partition_find(int,int,const char*);
 esp_partition_iterator_t esp_partition_next(esp_partition_iterator_t);
 const esp_partition_t* esp_partition_get(esp_partition_iterator_t);
+const esp_partition_t* esp_partition_find_first(int,int,const char*);
 void esp_partition_iterator_release(esp_partition_iterator_t);
 int esp_partition_read(const esp_partition_t*,size_t,void*,size_t);
 int esp_partition_write(const esp_partition_t*,size_t,const void*,size_t);
@@ -49,6 +50,23 @@ int esp_flash_read(void*,void*,uint32_t,size_t);
 extern bool encryption;
 inline bool esp_flash_encryption_enabled(){return encryption;}
 """,
+"esp_secure_boot.h":r"""
+#pragma once
+extern bool secureBoot;
+inline bool esp_secure_boot_enabled(){return secureBoot;}
+""",
+"nvs.h":r"""
+#pragma once
+#include <cstdint>
+using nvs_handle_t=unsigned;
+constexpr int NVS_READONLY=0,NVS_READWRITE=1;
+int nvs_open_from_partition(const char*,const char*,int,nvs_handle_t*);
+int nvs_get_u8(nvs_handle_t,const char*,uint8_t*);
+int nvs_set_u8(nvs_handle_t,const char*,uint8_t);
+int nvs_commit(nvs_handle_t);
+void nvs_close(nvs_handle_t);
+inline const char* esp_err_to_name(int code){return code==0?"OK":"mock error";}
+""",
 "SDCardManager.h":r"""
 #pragma once
 #include <algorithm>
@@ -61,6 +79,7 @@ inline bool esp_flash_encryption_enabled(){return encryption;}
 constexpr int O_RDONLY=0,O_WRONLY=1,O_CREAT=2,O_EXCL=4;
 extern std::map<std::string,std::vector<uint8_t>> files;
 extern std::set<std::string> dirs;
+extern bool sdAvailable;
 struct FsFile {
   std::string path;
   size_t offset=0;
@@ -83,7 +102,7 @@ struct FsFile {
   bool getName(char* name,size_t n){if(n)name[0]=0;return false;}
 };
 struct MockSd {
-  bool begin(){return true;}
+  bool begin(){return sdAvailable;}
   bool ensureDirectoryExists(const char* p){dirs.insert(p);return true;}
   bool exists(const char* p){return dirs.count(p)||files.count(p);}
   bool mkdir(const char* p,bool){return dirs.insert(p).second;}
@@ -116,6 +135,8 @@ HARNESS=r"""
 #include "FlashBackup.h"
 #include "FirmwareFlasher.h"
 #include "FirmwareBoardTag.h"
+#include "NvsEditor.h"
+#include <nvs.h>
 #include <esp_ota_ops.h>
 #include <algorithm>
 #include <cassert>
@@ -124,7 +145,10 @@ HARNESS=r"""
 #include <set>
 #include <vector>
 uint64_t deviceId=0x123456789ab;
-bool encryption=false,corrupt=false;
+bool encryption=false,corrupt=false,secureBoot=false,sdAvailable=true;
+bool failCommit=false,wrongReadback=false,missingKey=false,failWrite=false;
+unsigned nvsWrites=0,commits=0;
+uint8_t nvsValue=1;
 unsigned erases=0;
 std::map<std::string,std::vector<uint8_t>> files;
 std::set<std::string> dirs;
@@ -145,6 +169,26 @@ esp_partition_iterator_t esp_partition_next(esp_partition_iterator_t i){
 }
 const esp_partition_t* esp_partition_get(esp_partition_iterator_t i){return &partitions[i->index];}
 void esp_partition_iterator_release(esp_partition_iterator_t i){delete i;}
+const esp_partition_t* esp_partition_find_first(int type,int subtype,const char* name){
+  for(const auto& part:partitions)if(part.type==type&&part.subtype==subtype&&std::strcmp(part.label,name)==0)return &part;
+  return nullptr;
+}
+int nvs_open_from_partition(const char* part,const char* space,int mode,nvs_handle_t* h){
+  if(std::strcmp(part,"nvs")||std::strcmp(space,"hw_calib"))return -1;
+  *h=mode+1;return 0;
+}
+int nvs_get_u8(nvs_handle_t,const char* key,uint8_t* out){
+  if(missingKey||std::strcmp(key,"region"))return -1;
+  *out=nvsValue;return 0;
+}
+int nvs_set_u8(nvs_handle_t handle,const char* key,uint8_t value){
+  assert(handle==2&&std::strcmp(key,"region")==0);++nvsWrites;
+  if(failWrite)return -1;
+  if(!wrongReadback)nvsValue=value;
+  flash[0x9000]=nvsValue;return 0;
+}
+int nvs_commit(nvs_handle_t handle){assert(handle==2);++commits;return failCommit?-1:0;}
+void nvs_close(nvs_handle_t){}
 int esp_flash_get_size(void*,uint32_t* n){*n=flash.size();return 0;}
 int esp_flash_read(void*,void* b,uint32_t a,size_t n){
   if(a>flash.size()||n>flash.size()-a)return -1;
@@ -187,6 +231,25 @@ int main(){
   encryption=true;assert(!restoreInactiveApp(plan,nullptr).ok&&!erases);encryption=false;
   const auto nvs=save(&inv.entries[0],nullptr);assert(nvs.ok);
   assert(inspect("0002",nullptr).ok&&!inspect("0002",nullptr).eligible);
+  std::string error;assert(verifyCurrentNvs(nvs.directory,error));
+  flash[0x9000]^=1;assert(!verifyCurrentNvs(nvs.directory,error));flash[0x9000]^=1;
+  const auto selected=nvs_editor::read("hw_calib","region");assert(selected.ok&&selected.value==1);
+  assert(nvs_editor::change(selected,1,nullptr).ok&&nvsWrites==0);
+  assert(!nvs_editor::change(selected,3,nullptr).ok&&nvsWrites==0);
+  assert(!nvs_editor::read("hw_calib","other").ok);
+  missingKey=true;assert(!nvs_editor::change(selected,2,nullptr).ok&&nvsWrites==0);missingKey=false;
+  secureBoot=true;assert(!nvs_editor::change(selected,2,nullptr).ok&&nvsWrites==0);secureBoot=false;
+  partitions[0].readonly=true;assert(!nvs_editor::change(selected,2,nullptr).ok&&nvsWrites==0);partitions[0].readonly=false;
+  encryption=true;assert(!nvs_editor::change(selected,2,nullptr).ok&&nvsWrites==0);encryption=false;
+  sdAvailable=false;assert(!nvs_editor::change(selected,2,nullptr).ok&&nvsWrites==0);sdAvailable=true;
+  auto changed=nvs_editor::change(selected,2,nullptr);assert(changed.ok&&changed.writeAttempted&&nvsWrites==1&&commits==1&&nvsValue==2);
+  assert(files.count(changed.backup+"/manifest.txt"));
+  assert(!nvs_editor::change(selected,0,nullptr).ok&&nvsWrites==1);
+  const auto after=nvs_editor::read("hw_calib","region");
+  wrongReadback=true;auto mismatch=nvs_editor::change(after,0,nullptr);assert(!mismatch.ok&&mismatch.writeAttempted&&files.count(mismatch.backup+"/manifest.txt"));wrongReadback=false;
+  failWrite=true;auto failure=nvs_editor::change(after,0,nullptr);assert(!failure.ok&&failure.writeAttempted&&files.count(failure.backup+"/manifest.txt"));failWrite=false;
+  failCommit=true;auto committed=nvs_editor::change(after,0,nullptr);assert(!committed.ok&&committed.writeAttempted&&files.count(committed.backup+"/manifest.txt"));failCommit=false;
+  assert(!erases);
   std::fill_n(flash.begin()+0x30000,8192,0);
   assert(restoreInactiveApp(plan,nullptr).ok&&erases==2&&boot==running);
   assert(std::equal(payload.begin(),payload.end(),flash.begin()+0x30000));
@@ -200,5 +263,5 @@ with tempfile.TemporaryDirectory(prefix="recovery-restore-") as temp:
     main=temp/"test.cpp";main.write_text(HARNESS,encoding="utf-8")
     binary=temp/"test"
     subprocess.run(["g++","-std=c++17","-Wall","-Wextra","-Wno-deprecated-declarations","-I",str(temp),
-        "-I",str(ROOT/"src"),str(main),str(ROOT/"src/FlashBackup.cpp"),"-lcrypto","-o",str(binary)],check=True)
+        "-DFREEINK_DEVICE_X4PRO=1","-I",str(ROOT/"src"),str(main),str(ROOT/"src/FlashBackup.cpp"),str(ROOT/"src/NvsEditor.cpp"),"-lcrypto","-o",str(binary)],check=True)
     subprocess.run([str(binary)],check=True)
