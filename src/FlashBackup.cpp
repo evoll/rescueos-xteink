@@ -294,6 +294,37 @@ RestorePlan inspect(const std::string& id,Progress progress){
   plan.ok=true;
   return plan;
 }
+bool verifyCurrentNvs(const std::string& directory,std::string& error){
+  auto fail=[&](const char* reason){error=reason;return false;};
+  constexpr uint32_t address=0x9000,size=0x5000;
+  const auto pos=directory.rfind('/');
+  if(pos==std::string::npos)return fail("Invalid backup directory");
+  const auto id=directory.substr(pos+1);
+  if(!backupId(id)||backupDirectory(id)!=directory)return fail("Invalid backup directory");
+  const auto plan=inspect(id,nullptr);
+  if(!plan.ok||plan.label!="nvs"||plan.address!=address||plan.size!=size||plan.subtype!=2)
+    return fail("NVS backup did not verify");
+  const auto* part=esp_partition_find_first(ESP_PARTITION_TYPE_DATA,ESP_PARTITION_SUBTYPE_DATA_NVS,"nvs");
+  if(!part||part->address!=address||part->size!=size||part->encrypted||esp_flash_encryption_enabled())
+    return fail("Live NVS changed or encrypted");
+  auto buffer=std::unique_ptr<uint8_t[]>(new(std::nothrow) uint8_t[kChunk]);
+  if(!buffer)return fail("Not enough memory");
+  std::string layout;
+  if(!liveLayoutDigest(buffer.get(),layout)||layout!=plan.layout)
+    return fail("Live partition table changed");
+  Sha hash;
+  uint8_t digest[32];
+  for(size_t offset=0;offset<size;offset+=kChunk){
+    const size_t count=std::min<size_t>(kChunk,size-offset);
+    if(esp_flash_read(nullptr,buffer.get(),address+offset,count)!=ESP_OK||
+       !hash.update(buffer.get(),count))return fail("Cannot hash current NVS");
+    delay(1);
+  }
+  if(!hash.finish(digest)||hexDigest(digest)!=plan.digest)
+    return fail("NVS changed since backup");
+  error.clear();
+  return true;
+}
 Report restoreInactiveApp(const RestorePlan& confirmed,Progress progress){
   Report report;
   auto fail=[&](const char* error){report.error=error;return report;};
