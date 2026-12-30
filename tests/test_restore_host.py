@@ -149,6 +149,8 @@ bool encryption=false,corrupt=false,secureBoot=false,sdAvailable=true;
 bool failCommit=false,wrongReadback=false,missingKey=false,failWrite=false;
 unsigned nvsWrites=0,commits=0;
 uint8_t nvsValue=1;
+const char* mockBoard="x4pro";
+uint16_t mockChip=9;
 unsigned erases=0;
 std::map<std::string,std::vector<uint8_t>> files;
 std::set<std::string> dirs;
@@ -174,15 +176,15 @@ const esp_partition_t* esp_partition_find_first(int type,int subtype,const char*
   return nullptr;
 }
 int nvs_open_from_partition(const char* part,const char* space,int mode,nvs_handle_t* h){
-  if(std::strcmp(part,"nvs")||std::strcmp(space,"hw_calib"))return -1;
+  if(std::strcmp(part,"nvs")||(std::strcmp(space,"hw_calib")&&std::strcmp(space,"user_config")))return -1;
   *h=mode+1;return 0;
 }
 int nvs_get_u8(nvs_handle_t,const char* key,uint8_t* out){
-  if(missingKey||std::strcmp(key,"region"))return -1;
+  if(missingKey||(std::strcmp(key,"region")&&std::strcmp(key,"net_en")))return -1;
   *out=nvsValue;return 0;
 }
 int nvs_set_u8(nvs_handle_t handle,const char* key,uint8_t value){
-  assert(handle==2&&std::strcmp(key,"region")==0);++nvsWrites;
+  assert(handle==2&&(std::strcmp(key,"region")==0||std::strcmp(key,"net_en")==0));++nvsWrites;
   if(failWrite)return -1;
   if(!wrongReadback)nvsValue=value;
   flash[0x9000]=nvsValue;return 0;
@@ -208,11 +210,11 @@ int esp_partition_write(const esp_partition_t* p,size_t pos,const void* bytes,si
   if(corrupt)flash[p->address+pos]^=1;
   return 0;
 }
-uint16_t firmware_flash::runningPartitionChipId(){return 9;}
+uint16_t firmware_flash::runningPartitionChipId(){return mockChip;}
 firmware_flash::Result firmware_flash::validateImageFilePrefix(const char*,size_t){return firmware_flash::Result::OK;}
 firmware_flash::Result firmware_flash::validatePartitionImage(const esp_partition_t*,size_t){return firmware_flash::Result::OK;}
-const char* board_tag::boardName(){return "x4pro";}
-size_t board_tag::boardNameLen(){return 5;}
+const char* board_tag::boardName(){return mockBoard;}
+size_t board_tag::boardNameLen(){return std::strlen(mockBoard);}
 int main(){
   using namespace flash_backup;
   const auto inv=inventory();assert(inv.valid&&inv.entries.size()==3);
@@ -250,6 +252,15 @@ int main(){
   failWrite=true;auto failure=nvs_editor::change(after,0,nullptr);assert(!failure.ok&&failure.writeAttempted&&files.count(failure.backup+"/manifest.txt"));failWrite=false;
   failCommit=true;auto committed=nvs_editor::change(after,0,nullptr);assert(!committed.ok&&committed.writeAttempted&&files.count(committed.backup+"/manifest.txt"));failCommit=false;
   assert(!erases);
+  // Same generic editor and backup policy on all three supported build profiles.
+  for(const char* model:{"x4","x4c","x4pro"}){
+    mockBoard=model;mockChip=std::strcmp(model,"x4")==0?5:9;
+    const auto generic=nvs_editor::read("user_config","net_en");
+    assert(generic.ok);
+    const auto edit=nvs_editor::change(generic,static_cast<uint8_t>(generic.value^1),nullptr);
+    assert(edit.ok&&edit.writeAttempted&&files.count(edit.backup+"/manifest.txt"));
+  }
+  mockBoard="x4pro";mockChip=9;
   std::fill_n(flash.begin()+0x30000,8192,0);
   assert(restoreInactiveApp(plan,nullptr).ok&&erases==2&&boot==running);
   assert(std::equal(payload.begin(),payload.end(),flash.begin()+0x30000));
