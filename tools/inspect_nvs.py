@@ -152,13 +152,28 @@ def load_nvs(path):
     source_hash=hashlib.sha256(raw).hexdigest()
     if len(raw)==FLASH_SIZE:
         parts=parse_table(raw[TABLE_OFFSET:TABLE_OFFSET+TABLE_SIZE])
-        p=nvs_partition(parts)
+        p=nvs_partition(parts,allow_readonly=True)
         raw=raw[p.offset:p.offset+p.size]
     if len(raw)!=NVS_SIZE:
         raise ValueError("Expected raw NVS or complete 16 MiB flash dump")
     return raw,source_hash
 
-def inspect(path,key=None):
+def x4pro_region_report(entries):
+    """Interpret only the externally documented X4 Pro stock schema."""
+    status={"namespace":"hw_calib","key":"region","expected_type":"u8",
+            "model":"X4 Pro (requested schema; not automatic device identification)"}
+    item=entries.get(("hw_calib","region"))
+    if item is None:
+        status["state"]="missing"
+    elif item[0]!="u8" or item[1]!=1:
+        status.update(state="unexpected_type",observed_type=item[0])
+    elif item[2] not in (0,1,2):
+        status.update(state="unknown_value",value=item[2])
+    else:
+        status.update(state={0:"unset",1:"CN",2:"Global"}[item[2]],value=item[2])
+    return status
+
+def inspect(path,key=None,x4pro_region=False):
     raw,source_hash=load_nvs(path)
     entries=parse_nvs(raw)
     report={"source_sha256":source_hash,"nvs_sha256":hashlib.sha256(raw).hexdigest(),
@@ -174,16 +189,19 @@ def inspect(path,key=None):
         if isinstance(value,bytes):
             value=value.decode("utf-8")
         report["selected"]={"namespace":ns,"key":name,"type":kind,"value":value}
+    if x4pro_region:
+        report["x4pro_region"]=x4pro_region_report(entries)
     return report
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input",type=Path)
     parser.add_argument("--key",help="Explicit namespace:key to read; may disclose private settings")
+    parser.add_argument("--x4pro-region",action="store_true",help="Read only the documented X4 Pro stock region key")
     parser.add_argument("--compare",type=Path,help="Compare key types/lengths and changed scalar values without displaying them")
     args=parser.parse_args()
     try:
-        report=inspect(args.input,args.key)
+        report=inspect(args.input,args.key,args.x4pro_region)
         if args.compare:
             left=parse_nvs(load_nvs(args.input)[0])
             right_raw,right_source=load_nvs(args.compare)
