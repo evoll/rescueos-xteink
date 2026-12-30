@@ -151,3 +151,35 @@ Base: `7a71a6cf8013809b3fd867d9f748a1f0f42b66a9`.
 - The user's ZIP bytes and modified bootloader are not yet inspected. Local
   environment still unavailable. No region write, protection bypass, bootloader
   change or release. New CI pending.
+
+
+## Stage 8 — 2026-12-30
+
+Base: `9a7c3b071f1beffb3e71f66317419f41cc0141bd`.
+Stage 7 [CI run 52705554455](https://github.com/evoll/rescueos-xteink/actions/runs/52705554455):
+host succeeded; firmware jobs were cancelled by newer development commits,
+not independently confirmed at that SHA.
+
+- User explicitly clarified that NVS editing must support every supported
+  reader, not only X4 Pro. Added common existing-`u8` editor for X3/X4,
+  X4 Classic and X4 Pro: select key in inventory; read current value using
+  NVS_READONLY; select new byte; separate confirmation. No type conversion,
+  namespace/key creation, initialization, erase, raw NVS writes or reboot.
+- Validate stock layout and reject encrypted/read-only partition and Secure
+  Boot. Save raw NVS to an exclusive verified SD backup, re-open and verify
+  manifest/device/table/payload, compare current NVS SHA-256 with that backup
+  before native NVS_RDWR open, recheck typed value, set, commit and re-open
+  read-only to verify. Report backup directory and uncertain write outcome
+  upon error; no automatic rollback.
+- X4 Pro known region preset restricts existing `hw_calib/region` u8 to
+  0/1/2. Other profiles are not assigned a speculative region schema; generic
+  existing u8 editing is available. Additional scalar types are not yet
+  editable. Wrong settings may prevent boot; hardware validation required.
+- Production backup/editor host mocks check successful change, no-op,
+  absent key, restricted target, encryption/secure boot/readonly, no SD,
+  stale expected value, readback mismatch, set/commit failure, backup
+  existence and generic edits across C3, Classic, Pro identities. Latest CI
+  pending, no actual flash/device operations. Local launch still 0x80070005.
+- No main merge, release or tag. The original reference archive has not yet
+  been extracted because local runtime is unavailable; the mechanism remains
+  independent of its modified bootloader.
