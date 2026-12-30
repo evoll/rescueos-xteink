@@ -322,6 +322,8 @@ bool verifyCurrentNvs(const std::string& directory,std::string& error){
   }
   if(!hash.finish(digest)||hexDigest(digest)!=plan.digest)
     return fail("NVS changed since backup");
+  if(!liveLayoutDigest(buffer.get(),layout)||layout!=plan.layout)
+    return fail("Live partition table changed during verification");
   error.clear();
   return true;
 }
