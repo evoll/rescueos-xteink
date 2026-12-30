@@ -355,3 +355,24 @@ is applied to X3, X4 or X4 Classic. Their actual existing u8 keys can be
 edited using the same workflow. Incorrect values can prevent normal boot;
 do not change undocumented settings casually. Physical testing is still
 required.
+
+
+## Historical XT/XTOS region evidence
+
+The old X3/X4 XT and XTOS firmware must be examined separately from newer
+Licorice and from X4 Classic / X4 Pro. To audit local stock app files and
+full flash backups without changing or uploading them:
+
+```sh
+python tools/audit_stock_region.py X4C_XT_V7_1_4.bin used_flash_0x0_X4.bin globalx3.bin
+```
+
+The report validates ESP image framing, identifies app descriptor/version and
+chip, locates exact region-related string markers within image segments,
+and, for a validated complete 4/8/16 MiB flash dump, lists partition metadata
+and parsed NVS entries whose key includes `region`. App-only files do not
+contain the device's NVS snapshot. String matches alone are not proof of
+namespace, type or firmware behavior. Older tables without MD5 can be
+reported as unverified, but no write policy is relaxed. Non-region NVS values
+are not emitted. Only verified model/firmware-specific schemas should be
+used for dedicated region presets; the generic NVS editor remains separate.
