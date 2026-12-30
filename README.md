@@ -312,3 +312,19 @@ of a write permission mechanism. Trailing bootloader bytes are reported as
 opaque evidence. The ESP-IDF read-only partition feature is documented
 [here](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/partition-tables.html#flags);
 its presence on a specific Xteink model must be verified from actual evidence.
+
+
+For the specifically documented X4 Pro stock region schema, opt in to:
+
+```sh
+python tools/inspect_nvs.py full-flash.bin --x4pro-region
+```
+
+This reads `hw_calib/region` as a u8 and distinguishes unset (0), CN (1),
+Global (2), absent, unexpected type and unrecognized value. It is not a
+model detector or write command. The source is the [independent X4 Pro
+firmware investigation](https://github.com/kycube/x4pro-emu/blob/7df1a46360e16ab9b1165f883572020dbf84b7c9/docs/log.md)
+and [device verification](https://note.com/miya_bee_note/n/n1897747e4c17?hl=en).
+The offline inspector can read a plaintext table partition flagged readonly;
+the recovery preflight still disallows flagged NVS. A region value alone
+does not identify the installed firmware's language or OTA distribution.
