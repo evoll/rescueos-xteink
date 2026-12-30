@@ -183,3 +183,32 @@ not independently confirmed at that SHA.
 - No main merge, release or tag. The original reference archive has not yet
   been extracted because local runtime is unavailable; the mechanism remains
   independent of its modified bootloader.
+
+
+## Stage 9 — 2026-12-30
+
+Base: `929be02f6076317efe1f6bf7063bdba83a3b08c1`.
+[Stage 8 CI run 52706934645](https://github.com/evoll/rescueos-xteink/actions/runs/52706934645):
+host and all three firmware profiles succeeded.
+
+- User prioritized region switching on old X3 and X4 XT/XTOS, as well as X4
+  Classic and Pro, and provided `X4C_XT_V7_1_4.bin`,
+  `used_flash_0x0_X4.bin`, `globalx3.bin`. The current attachments are
+  identified, but there are no verified contents or file sizes yet. Local
+  PowerShell still fails 0x80070005; the authorized selected-file reader
+  could not reserve a workspace directory and instructed not to retry.
+- Added read-only app/full-dump audit: structural ESP image validation,
+  chip and app descriptor, region-related NUL-terminated string marker
+  locations, bounded output, table and actual region-named NVS entries.
+  Supports diagnostic 4/8/16 MiB tables, including historical MD5-absent
+  tables explicitly marked unverified; existing recovery policies unchanged.
+  App-only files cannot prove a stored NVS value; string markers alone cannot
+  prove key association or semantics. Synthetic regression checks added.
+- Do not infer the regional schema of historical XT/XTOS from X4 Pro, nor
+  from filename, SDK namespace or shared chip. Dedicated region switch
+  remains blocked on model-specific evidence. Generic u8 editor remains.
+- Next: materialize actual provided images after workspace recovery; run
+  audit locally, inspect NVS candidates and validate namespace/key/type/values
+  against code references, then implement exact model/firmware-specific
+  switch and regression fixtures without publishing private raw dumps.
+- No write to device, no release, no main merge. Latest CI pending.
