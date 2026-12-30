@@ -328,3 +328,30 @@ and [device verification](https://note.com/miya_bee_note/n/n1897747e4c17?hl=en).
 The offline inspector can read a plaintext table partition flagged readonly;
 the recovery preflight still disallows flagged NVS. A region value alone
 does not identify the installed firmware's language or OTA distribution.
+
+
+## Editing existing NVS values (development feature)
+
+All four reader models (X3, X4, X4 Classic and X4 Pro) use the same guarded
+editor. In **NVS Key Inventory**, select an existing `u8` entry, confirm to
+open its current value, choose the new byte, then review and confirm the
+change. The initial version supports existing unsigned 8-bit values only;
+other NVS types remain metadata-only. No namespaces or keys are created.
+
+Before a write, RescueOS verifies stock 16 MiB flash and the expected 20 KiB
+NVS partition, refuses protected/read-only or encrypted storage and Secure
+Boot, saves and reopens the original full NVS partition backup on SD, checks
+the current raw NVS digest against it, and rechecks the old typed value.
+Writes use only the ordinary NVS API, commit and read back with a reopened
+handle. No initialization, partition erase, raw NVS writes, bootloader
+changes or automatic reboot are performed by the editor. A failed
+write/commit/readback is reported with the backup path; failure after the
+write attempt does not establish that the old value is still present.
+The backup is not an atomic snapshot of other background writes.
+
+For the known X4 Pro region key only, the UI labels 0 as Unset, 1 as CN and
+2 as Global; unknown original values are rejected. No assumed region schema
+is applied to X3, X4 or X4 Classic. Their actual existing u8 keys can be
+edited using the same workflow. Incorrect values can prevent normal boot;
+do not change undocumented settings casually. Physical testing is still
+required.
