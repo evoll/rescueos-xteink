@@ -43,6 +43,7 @@
 #include "FirmwareFlasher.h"
 #include "FlashBackup.h"
 #include "NvsInventory.h"
+#include "NvsEditor.h"
 #include "OtaBootSwitch.h"
 
 namespace ui = freeink::ui;
@@ -129,6 +130,8 @@ enum class State {
   RestoreBrowse,
   RestoreConfirm,
   NvsInventory,
+  NvsEdit,
+  NvsEditConfirm,
   Failed
 };
 State g_state = State::Menu;
@@ -149,6 +152,8 @@ size_t g_restoreIndex=0;
 flash_backup::RestorePlan g_restorePlan;
 nvs_inventory::Report g_nvsInventory;
 size_t g_nvsIndex=0;
+nvs_editor::Selection g_nvsSelected;
+uint8_t g_nvsTarget=0;
 
 #if HATCH_XTEINK_C3
 // Boot-time Xteink fingerprint results, captured before display bring-up so the
@@ -597,7 +602,9 @@ void scrRestoreConfirm(AppScreen& screen,void*) {
 void renderRestoreConfirm(){showScreen(scrRestoreConfirm);}
 void scrNvsInventory(AppScreen& screen,void*) {
   screen.header("NVS Key Inventory");
-  iconFooter(screen,{btnhint::back(),ACT_BACK},{btnhint::none()},{btnhint::up(),ACT_UP},{btnhint::down(),ACT_DOWN});
+  const bool editable=!g_nvsInventory.entries.empty()&&g_nvsInventory.entries[g_nvsIndex].type=="u8";
+  if(editable)iconFooter(screen,{btnhint::back(),ACT_BACK},{btnhint::confirm(),ACT_CONFIRM},{btnhint::up(),ACT_UP},{btnhint::down(),ACT_DOWN});
+  else iconFooter(screen,{btnhint::back(),ACT_BACK},{btnhint::none()},{btnhint::up(),ACT_UP},{btnhint::down(),ACT_DOWN});
   std::string body;
   if(g_nvsInventory.entries.empty()){
     body=g_nvsInventory.error.empty()?"No NVS entries found":"NVS unavailable: "+g_nvsInventory.error;
@@ -605,7 +612,7 @@ void scrNvsInventory(AppScreen& screen,void*) {
     const auto& entry=g_nvsInventory.entries[g_nvsIndex];
     body=std::to_string(g_nvsIndex+1)+" / "+std::to_string(g_nvsInventory.entries.size())+
       (g_nvsInventory.truncated?"+":"")+"\nNamespace: "+entry.space+"\nKey: "+entry.key+"\nType: "+entry.type+
-      "\n\nMetadata only. No values read.";
+      (editable?"\n\nConfirm: view/edit u8.":"\n\nMetadata only. No values read.");
     if(!g_nvsInventory.error.empty())body+="\nScan incomplete.";
   }
   ui::TextStyle ts{};ts.align=ui::TextAlign::Left;ts.maxLines=10;
@@ -613,6 +620,43 @@ void scrNvsInventory(AppScreen& screen,void*) {
   screen.target().text(screen.body(),body.c_str(),ts);
 }
 void renderNvsInventory(){showScreen(scrNvsInventory);}
+bool x4proRegionSelected(){
+#if defined(FREEINK_DEVICE_X4PRO) && FREEINK_DEVICE_X4PRO
+  return g_nvsSelected.space=="hw_calib"&&g_nvsSelected.key=="region";
+#else
+  return false;
+#endif
+}
+std::string nvsValueLabel(uint8_t v){
+  std::string label=std::to_string(v);
+  if(x4proRegionSelected()){
+    if(v==0)label+=" (Unset)";
+    else if(v==1)label+=" (CN)";
+    else if(v==2)label+=" (Global)";
+    else label+=" (Unknown)";
+  }
+  return label;
+}
+void scrNvsEdit(AppScreen& screen,void*){
+  screen.header("Edit NVS u8");
+  iconFooter(screen,{btnhint::back(),ACT_BACK},{btnhint::confirm(),ACT_CONFIRM},{btnhint::up(),ACT_UP},{btnhint::down(),ACT_DOWN});
+  const std::string body=g_nvsSelected.space+"/"+g_nvsSelected.key+
+    "\nCurrent: "+nvsValueLabel(g_nvsSelected.value)+"\nTarget: "+nvsValueLabel(g_nvsTarget)+
+    "\n\nUp/Down: change value\nConfirm: review";
+  ui::TextStyle ts{};ts.align=ui::TextAlign::Center;ts.maxLines=10;
+  screen.target().text(screen.body(),body.c_str(),ts);
+}
+void renderNvsEdit(){showScreen(scrNvsEdit);}
+void scrNvsEditConfirm(AppScreen& screen,void*){
+  screen.header("Confirm NVS change");
+  iconFooter(screen,{btnhint::back(),ACT_BACK},{btnhint::confirm(),ACT_CONFIRM},{btnhint::none()},{btnhint::none()});
+  const std::string body=g_nvsSelected.space+"/"+g_nvsSelected.key+"\n"+
+    nvsValueLabel(g_nvsSelected.value)+" -> "+nvsValueLabel(g_nvsTarget)+
+    "\n\nSD backup required.\nWrong settings may prevent boot.\nDo not power off.";
+  ui::TextStyle ts{};ts.align=ui::TextAlign::Center;ts.maxLines=10;
+  screen.target().text(screen.body(),body.c_str(),ts);
+}
+void renderNvsEditConfirm(){showScreen(scrNvsEditConfirm);}
 
 
 
@@ -1167,10 +1211,49 @@ void dispatchAction(int navDelta, bool confirm, bool back) {
       break;
     case State::NvsInventory:
       if(back){g_state=State::Menu;renderMenu();}
+      else if(confirm&&!g_nvsInventory.entries.empty()&&g_nvsInventory.entries[g_nvsIndex].type=="u8"){
+        const auto& entry=g_nvsInventory.entries[g_nvsIndex];
+        g_nvsSelected=nvs_editor::read(entry.space,entry.key);
+        if(!g_nvsSelected.ok){
+          g_state=State::Failed;renderMessage("NVS unavailable",g_nvsSelected.error.c_str(),"Any key: back");
+        }else{
+          g_nvsTarget=g_nvsSelected.value;
+          g_state=State::NvsEdit;renderNvsEdit();
+        }
+      }
       else if(navDelta&&!g_nvsInventory.entries.empty()){
         const int count=static_cast<int>(g_nvsInventory.entries.size());
         g_nvsIndex=(static_cast<int>(g_nvsIndex)+navDelta+count)%count;
         renderNvsInventory();
+      }
+      break;
+    case State::NvsEdit:
+      if(back){g_state=State::NvsInventory;renderNvsInventory();}
+      else if(navDelta){
+        const int limit=x4proRegionSelected()?3:256;
+        const int value=(static_cast<int>(g_nvsTarget)+navDelta+256*limit)%limit;
+        g_nvsTarget=static_cast<uint8_t>(value);
+        renderNvsEdit();
+      }
+      else if(confirm&&g_nvsTarget!=g_nvsSelected.value){
+        g_state=State::NvsEditConfirm;renderNvsEditConfirm();
+      }
+      break;
+    case State::NvsEditConfirm:
+      if(back){g_state=State::NvsEdit;renderNvsEdit();}
+      else if(confirm){
+        g_lastPct=-1;renderProgress("Backing up NVS...",0);
+        const auto result=nvs_editor::change(g_nvsSelected,g_nvsTarget,[](size_t done,size_t total,bool verify){
+          const int pct=total?static_cast<int>(done*100/total):0;
+          const int combined=(verify?50:0)+pct/2;
+          if(combined>=g_lastPct+5||combined==50||combined==100){
+            g_lastPct=combined;renderProgress(verify?"Verifying NVS backup...":"Backing up NVS...",combined);
+          }
+        });
+        std::string message=result.ok?"Value verified. No automatic reboot.":result.error;
+        if(!result.backup.empty())message+="\nSD: "+result.backup;
+        if(!result.ok&&result.writeAttempted)message+="\nWrite attempted; check before reboot.";
+        g_state=State::Failed;renderMessage(result.ok?"NVS updated":"NVS change failed",message.c_str(),"Any key: back");
       }
       break;
     case State::ButtonTest:
