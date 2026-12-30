@@ -129,3 +129,25 @@ Base: `7a71a6cf8013809b3fd867d9f748a1f0f42b66a9`.
 - ZIP inspector inventories members, scans relevant source line locations without exposing contents or extracting files, identifies ESP-style small binaries and partition-table flags. Bounds entry count, total size, and text hit output. Added regression tests and CI audit of the actual PlatformIO-built bootloaders.
 - Local PowerShell and computer-use kernel both still fail 0x80070005; archive contents remain unread. No modification of bootloader, NVS, region or live device. No release/main merge. Stage 7 CI pending.
 - Next: use the audit tool on `rescue-os-x4pro-v1.1.zip` once local execution is restored (or inspect extracted source files provided separately). Compare actual stock/modified images and identify exact NVS mechanism before implementing a write feature.
+
+
+### Stage 7 follow-up: source-verified X4 Pro stock region schema
+
+- [Rescue OS v1.1 author release page](https://note.com/ample_zephyr2723/n/necd67d1bccb3)
+  identifies its custom second-stage bootloader as an OTA-slot switching feature,
+  and identifies NVS region rewriting as a separate feature. No evidence there that
+  the custom bootloader is required to set the region.
+- The [independent device investigation](https://github.com/kycube/x4pro-emu/blob/7df1a46360e16ab9b1165f883572020dbf84b7c9/docs/log.md)
+  identifies stock X4 Pro region as `hw_calib/region`, type `u8`, with 1=CN,
+  2=overseas. The [partition inventory](https://github.com/kycube/x4pro-emu/blob/7df1a46360e16ab9b1165f883572020dbf84b7c9/docs/device/partitions.md)
+  reports an observed value 2. Another [real-device report](https://note.com/miya_bee_note/n/n1897747e4c17?hl=en)
+  documents 0=unset, 1=CN, 2=Global and explains that a region change does not
+  transform the installed CN firmware into the EN firmware.
+- Host inspector gained explicit `--x4pro-region`: shows the documented value
+  only; missing, wrong type and unknown values are distinct states. This is
+  opt-in and does not detect the device automatically. Full-dump inspection may
+  read a plaintext NVS partition flagged readonly, but ROM recovery preflight
+  still rejects flagged partitions. X4 Classic / X3 / X4 schema not inferred.
+- The user's ZIP bytes and modified bootloader are not yet inspected. Local
+  environment still unavailable. No region write, protection bypass, bootloader
+  change or release. New CI pending.
