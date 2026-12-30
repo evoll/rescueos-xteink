@@ -16,10 +16,10 @@ BOOT_LIMIT=TABLE_OFFSET
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
-def image_info(raw):
+def image_info(raw,image_limit=BOOT_LIMIT):
     """Validate image framing, XOR and optional SHA-256; do not authenticate."""
-    if not 24<=len(raw)<=BOOT_LIMIT or raw[0]!=0xe9:
-        raise ValueError("Invalid bootloader image size/magic")
+    if not 24<=len(raw)<=image_limit or raw[0]!=0xe9:
+        raise ValueError("Invalid ESP image size/magic")
     count,hash_flag=raw[1],raw[23]
     chip=struct.unpack_from("<H",raw,12)[0]
     if chip not in CHIPS or not 1<=count<=16 or hash_flag not in (0,1):
