@@ -9,7 +9,7 @@ import unittest
 import zlib
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
-from inspect_nvs import parse_nvs, inspect
+from inspect_nvs import parse_nvs, inspect, x4pro_region_report
 from partition_layout import parse_table, nvs_partition
 from nvs_preflight import preflight, load_source
 from verify_backup import verify
@@ -83,6 +83,32 @@ class Check(unittest.TestCase):
                 parse_nvs(nvs(page(rows)))
         with self.assertRaises(ValueError):
             parse_nvs(nvs(page(self.rows),page([],0)))
+
+    def test_x4pro_region_schema(self):
+        for value,state in ((0,"unset"),(1,"CN"),(2,"Global"),(255,"unknown_value")):
+            raw=nvs(page([entry(0,1,"hw_calib",b"\x01"),entry(1,1,"region",bytes([value]))]))
+            report=x4pro_region_report(parse_nvs(raw))
+            self.assertEqual(report["state"],state)
+            self.assertEqual(report["value"],value)
+        self.assertEqual(x4pro_region_report({})["state"],"missing")
+        self.assertEqual(x4pro_region_report({("hw_calib","region"):("u32",4,2)})["state"],"unexpected_type")
+
+    def test_readonly_partition_inspection(self):
+        table=partition_table(flags=2)
+        with self.assertRaises(ValueError):
+            nvs_partition(parse_table(table))
+        self.assertEqual(nvs_partition(parse_table(table),allow_readonly=True).flags,2)
+        for flag in (1,3,4):
+            with self.assertRaises(ValueError):
+                nvs_partition(parse_table(partition_table(flags=flag)),allow_readonly=True)
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"full.bin"
+            full=bytearray(b"\xff"*0x1000000)
+            full[0x8000:0x9000]=table
+            full[0x9000:0xe000]=nvs(page([entry(0,1,"hw_calib",b"\x01"),entry(1,1,"region",b"\x02")]))
+            p.write_bytes(full)
+            report=inspect(p,x4pro_region=True)
+            self.assertEqual(report["x4pro_region"]["state"],"Global")
 
     def test_layout(self):
         table=partition_table()
