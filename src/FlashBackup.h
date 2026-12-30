@@ -31,6 +31,9 @@ struct RestorePlan {
   uint32_t address=0,size=0,subtype=0;
 };
 std::vector<std::string> listBackups();
+// Verify fresh NVS backup and compare exact live bytes before a logical write.
+// This grants no raw restore/erase permission.
+bool verifyCurrentNvs(const std::string& directory,std::string& error);
 // Verify manifest, payload, device identity and live table without writing flash.
 RestorePlan inspect(const std::string& id,Progress progress);
 // Restore only a verified inactive OTA app; never change boot metadata.
